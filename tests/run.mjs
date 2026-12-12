@@ -319,5 +319,20 @@ ok(S.heatLevel(0) === 0 && S.heatLevel(1) === 1 && S.heatLevel(3) === 3 && S.hea
   D.setProbe(false);
 }
 
+// ---- Morning Brief: Darstellung ----
+{
+  const V = await import('../views.js');
+  const h = V.briefBody([
+    { t: 'p', r: [{ x: 'Volle Version', u: 'https://claude.ai/artifact/x' }] },
+    { t: 'p', r: [{ x: '<img src=x onerror=alert(1)>' }] },
+    { t: 'h', r: [{ x: 'Dein Tag' }] },
+    { t: 'li', r: [{ x: '08:00 Arbeit' }] }, { t: 'li', r: [{ x: '18:00 Handball' }] },
+    { t: 'p', r: [{ x: 'böse', u: 'javascript:alert(1)' }] },
+  ]);
+  ok(!h.includes('<img'), 'Brief: HTML im Text wird escaped');
+  ok(h.includes('<ul><li>08:00 Arbeit</li><li>18:00 Handball</li></ul>'), 'Brief: Listenpunkte werden zu einer Liste');
+  ok(h.includes('href="https://claude.ai/artifact/x"') && !h.includes('javascript:'), 'Brief: nur https-Links');
+}
+
 console.log(fails ? `\n${fails} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden');
 process.exit(fails ? 1 : 0);

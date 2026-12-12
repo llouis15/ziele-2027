@@ -7,6 +7,7 @@
  *   NOTION_TOKEN   = Secret der Notion-Integration (nur hier, nirgends sonst)
  *   ALLOWED_EMAIL  = das eigene Google-Konto
  *   DATABASE_ID    = ID der Notion-Datenbank „Aufgaben“ (32 Zeichen aus dem Datenbank-Link)
+ *   BRIEF_PAGE_ID  = (optional) ID der Notion-Seite, auf die der Morning Brief jeden Morgen geschrieben wird
  * Bereitstellen: Bereitstellen → Neue Bereitstellung → Typ „Web-App“, Ausführen als „Ich“, Zugriff „Jeder“.
  * Hinweis: „Jeder“ heißt nur, dass Anfragen ankommen dürfen. Ohne gültigen Schlüssel der eigenen App passiert nichts.
  */
@@ -60,7 +61,7 @@ function checkCaller_(token) {
   if (left > 90) cache.put(key, '1', Math.min(600, left - 30));
 }
 
-function notion_(method, path, body) {
+function notion_(method, path, body, notFound) {
   const token = PropertiesService.getScriptProperties().getProperty('NOTION_TOKEN');
   if (!token) throw new Error('In der Notion-Brücke fehlt NOTION_TOKEN.');
   const res = UrlFetchApp.fetch('https://api.notion.com/v1/' + path, {
@@ -73,7 +74,7 @@ function notion_(method, path, body) {
   const code = res.getResponseCode();
   const data = JSON.parse(res.getContentText() || '{}');
   if (code === 401) throw new Error('Notion lehnt den Schlüssel ab. Stimmt NOTION_TOKEN?');
-  if (code === 404) throw new Error('Notion findet die Datenbank nicht. Ist die Integration mit „Aufgaben“ verbunden?');
+  if (code === 404) throw new Error(notFound || 'Notion findet die Datenbank nicht. Ist die Integration mit „Aufgaben“ verbunden?');
   if (code >= 300) throw new Error('Notion-Fehler ' + code + ': ' + (data.message || ''));
   return data;
 }
@@ -132,7 +133,46 @@ function listTasks_(today) {
     const d = ((((p.properties || {})['Erledigt am'] || {}).date || {}).start || '').slice(0, 10);
     if (DAY_RE.test(d)) doneDays[d] = (doneDays[d] || 0) + 1;
   });
-  return { ok: true, tasks: tasks, doneDays: doneDays };
+  const out = { ok: true, tasks: tasks, doneDays: doneDays };
+  try { out.brief = readBrief_(); } catch (err) { out.briefError = String((err && err.message) || err); }
+  return out;
+}
+
+// ---------- Morning Brief (nur lesen) ----------
+// Gelesen werden nur Blöcke der obersten Ebene (Absätze, Überschriften, Listen, Trennlinien); Unterblöcke und Tabellen nicht.
+const BRIEF_TYPES = {
+  paragraph: 'p', heading_1: 'h', heading_2: 'h', heading_3: 'h', bulleted_list_item: 'li',
+  numbered_list_item: 'ol', to_do: 'todo', quote: 'quote', callout: 'quote', toggle: 'p', divider: 'hr',
+};
+
+function rich_(list) {
+  return (list || []).slice(0, 60).map(function (r) {
+    const a = r.annotations || {};
+    const href = r.href || ((r.text || {}).link || {}).url || '';
+    return { x: String(r.plain_text || '').slice(0, 2000), b: !!a.bold, i: !!a.italic, u: /^https:\/\//.test(href) ? href.slice(0, 500) : '' };
+  });
+}
+
+function readBrief_() {
+  const id = (PropertiesService.getScriptProperties().getProperty('BRIEF_PAGE_ID') || '').replace(/-/g, '').trim();
+  if (!id) return null; // nicht eingerichtet
+  if (!/^[0-9a-f]{32}$/i.test(id)) throw new Error('BRIEF_PAGE_ID ist keine gültige Seiten-ID.');
+  const miss = 'Notion findet die Brief-Seite nicht. Ist sie mit der Integration verbunden?';
+  const page = notion_('get', 'pages/' + id, null, miss);
+  const blocks = [];
+  let cursor;
+  for (let i = 0; i < 3 && blocks.length < 200; i++) {
+    const data = notion_('get', 'blocks/' + id + '/children?page_size=100' + (cursor ? '&start_cursor=' + encodeURIComponent(cursor) : ''), null, miss);
+    (data.results || []).forEach(function (b) {
+      const t = BRIEF_TYPES[b.type];
+      if (!t || blocks.length >= 200) return;
+      const body = b[b.type] || {};
+      blocks.push({ t: t, r: t === 'hr' ? [] : rich_(body.rich_text), c: !!body.checked });
+    });
+    if (!data.has_more) break;
+    cursor = data.next_cursor;
+  }
+  return { edited: page.last_edited_time || '', blocks: blocks };
 }
 
 const STATUSES = ['Inbox', 'Offen', 'PAUSED', 'In Arbeit'];

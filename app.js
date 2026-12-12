@@ -45,6 +45,9 @@ function notionCtx() {
   if (!notionEnabled()) return { enabled: false };
   return { enabled: true, loading: notionLoading, ...N.cached() };
 }
+// Brief ist morgens offen; einklappen gilt bis zum nächsten Tag
+function briefOpen() { return loadJSON('briefZu', '') !== D.today(); }
+
 function applyNotionDays() { S.setExternalDays(notionEnabled() ? N.cached().doneDays : {}); }
 
 async function refreshNotion({ quiet = true } = {}) {
@@ -116,7 +119,7 @@ function ctx() {
   return {
     state, t: D.today(), tab, sync, testMode, conflicts, hasData: hasData(),
     showYesterday, badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
-    account: account(), diag: diagnose(), notion: notionCtx(),
+    account: account(), diag: diagnose(), notion: notionCtx(), briefOpen: briefOpen(),
   };
 }
 
@@ -381,6 +384,7 @@ const actions = {
   'toggle-yesterday': () => { showYesterday = !showYesterday; render(); },
   'heat-day': (el) => openDialog('day', el.dataset.day),
   'probe-info': () => openDialog('probe'),
+  'brief-toggle': () => { saveJSON('briefZu', briefOpen() ? D.today() : ''); render(); },
   'probe-toggle': () => {
     const on = !M.settings(state).probelauf;
     commit(() => M.setSettings(state, on ? { probelauf: true, probeSince: D.today() } : { probelauf: false }));

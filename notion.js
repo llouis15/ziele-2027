@@ -7,7 +7,7 @@ import { loadJSON, saveJSON } from './store.js';
 export const URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/;
 
 export function cached() {
-  return { tasks: [], doneDays: {}, at: 0, error: '', ...loadJSON('notion', {}) };
+  return { tasks: [], doneDays: {}, brief: null, briefError: '', at: 0, error: '', ...loadJSON('notion', {}) };
 }
 function save(c) { saveJSON('notion', c); }
 
@@ -44,11 +44,31 @@ function cleanDays(obj) {
   return out;
 }
 
+const BRIEF_T = ['p', 'h', 'li', 'ol', 'todo', 'quote', 'hr'];
+function cleanBrief(b) {
+  if (!b || typeof b !== 'object' || typeof b.edited !== 'string' || !Array.isArray(b.blocks)) return null;
+  const edited = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(b.edited) ? b.edited : '';
+  if (!edited) return null;
+  const blocks = b.blocks.slice(0, 200)
+    .filter((x) => x && BRIEF_T.includes(x.t))
+    .map((x) => ({
+      t: x.t, c: x.c === true,
+      r: (Array.isArray(x.r) ? x.r : []).slice(0, 60).filter((r) => r && typeof r.x === 'string').map((r) => ({
+        x: r.x.slice(0, 2000), b: r.b === true, i: r.i === true,
+        u: typeof r.u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(r.u) ? r.u.slice(0, 500) : '',
+      })),
+    }));
+  return { edited, blocks };
+}
+
 export async function refresh(url, token, today) {
   const c = cached();
   try {
     const data = await call(url, { action: 'list', token, today });
-    const next = { tasks: cleanTasks(data.tasks), doneDays: cleanDays(data.doneDays), at: Date.now(), error: '' };
+    const next = {
+      tasks: cleanTasks(data.tasks), doneDays: cleanDays(data.doneDays), at: Date.now(), error: '',
+      brief: data.briefError ? c.brief : cleanBrief(data.brief), briefError: typeof data.briefError === 'string' ? data.briefError.slice(0, 300) : '',
+    };
     save(next);
     return next;
   } catch (e) {

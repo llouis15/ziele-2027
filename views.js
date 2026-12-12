@@ -296,6 +296,54 @@ function recurringCard(ctx, day) {
   return `<div class="karte" style="margin-top:10px"><h3 style="margin-bottom:4px">Wiederkehrend</h3><ul class="schritt-liste">${rows}</ul></div>`;
 }
 
+// Morning Brief (kompakte Fassung von der Notion-Seite)
+function briefRich(r) {
+  return r.map((s) => {
+    let h = esc(s.x);
+    if (s.b) h = `<b>${h}</b>`;
+    if (s.i) h = `<i>${h}</i>`;
+    if (s.u && /^https:\/\/[^\s"'<>]+$/.test(s.u)) h = `<a href="${esc(s.u)}" target="_blank" rel="noopener noreferrer">${h}</a>`;
+    return h;
+  }).join('');
+}
+export function briefBody(blocks) {
+  let h = '';
+  let list = '';
+  const close = () => { if (list) { h += `</${list}>`; list = ''; } };
+  for (const b of blocks) {
+    const tag = b.t === 'li' || b.t === 'todo' ? 'ul' : b.t === 'ol' ? 'ol' : '';
+    if (tag !== list) { close(); if (tag) { h += `<${tag}>`; list = tag; } }
+    const txt = briefRich(b.r);
+    if (!txt.trim() && b.t !== 'hr') continue;
+    if (b.t === 'h') h += `<h4>${txt}</h4>`;
+    else if (b.t === 'hr') h += '<hr>';
+    else if (b.t === 'quote') h += `<blockquote>${txt}</blockquote>`;
+    else if (b.t === 'todo') h += `<li class="todo">${b.c ? '☑' : '☐'} ${txt}</li>`;
+    else if (tag) h += `<li>${txt}</li>`;
+    else if (txt) h += `<p>${txt}</p>`;
+  }
+  close();
+  return h;
+}
+function briefCard(ctx) {
+  const n = ctx.notion;
+  if (!n || !n.enabled || !n.brief || !n.brief.blocks.length) {
+    return n && n.enabled && n.briefError ? `<p class="hinweis-fehler klein">Morning Brief: ${esc(n.briefError)}</p>` : '';
+  }
+  const ed = new Date(n.brief.edited);
+  if (isNaN(ed)) return '';
+  const day = D.dayKey(new Date(ed.getTime() - D.DAY_START_HOUR * 3600_000));
+  const age = D.diffDays(day, ctx.t);
+  if (age < 0 || age > 1) return ''; // nur heute und gestern
+  const time = ed.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const open = ctx.briefOpen;
+  return `<section class="karte brief" aria-label="Morning Brief">
+    <div class="brief-kopf"><h2>Morning Brief <span class="leise" style="font-weight:400">· ${age === 0 ? `heute ${esc(time)}` : 'von gestern'}</span></h2>
+      <button type="button" class="link" data-a="brief-toggle" aria-expanded="${open}">${open ? 'einklappen' : 'aufklappen'}</button></div>
+    ${open ? `<div class="brief-text">${briefBody(n.brief.blocks)}</div>` : ''}
+  </section>`;
+}
+
 function notionCard(ctx) {
   const n = ctx.notion;
   if (!n || !n.enabled) return '';
@@ -323,6 +371,7 @@ export function dashboard(ctx) {
   const before = t < D.yearStart();
   const probe = D.probeActive();
   return `${banners(ctx)}
+    ${showYesterday ? '' : briefCard(ctx)}
     <section aria-label="Heute">
       <div class="heute-kopf"><h2>${showYesterday ? 'Gestern' : 'Heute'} <span class="leise" style="font-weight:400">· ${esc(dayLabel)}</span></h2>
         <div class="heute-links">
