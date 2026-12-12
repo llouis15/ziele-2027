@@ -2,7 +2,7 @@
 // Strategie: zuerst Netz (immer aktuell), bei Funkloch nach 3 s der gespeicherte Stand.
 // Google-Anmeldung und Drive-API werden nie zwischengespeichert.
 
-const VERSION = 'v1.6.0';
+const VERSION = 'v1.7.0';
 const CACHE = `ziele2027-${VERSION}`;
 const FONT_CACHE = 'ziele2027-fonts';
 const SHELL = [

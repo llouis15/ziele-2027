@@ -29,6 +29,8 @@ if (demo) saveJSON('state', state);
 let conflicts = loadJSON('conflicts2', []);
 let tab = loadJSON('tab', 'dashboard');
 let showYesterday = false;
+let timerOpen = false; // Timer-Einstellungen im Reiter Bereiche aufgeklappt?
+let stepOpen = loadJSON('schrittOffen', false) === true; // Karte „Nächster Schritt“ aufgeklappt?
 let openGoals = (() => { const v = loadJSON('fokusOffen', []); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; })(); // im Fokus aufgeklappte Ziele
 let bingoEdit = false;
 let dialog = null; // { kind, arg }
@@ -124,7 +126,7 @@ function ctx() {
   const set0 = M.settings(state);
   D.setProbe(!!set0.probelauf, null, set0.probeSince);
   return {
-    state, t: D.today(), tab, sync, testMode, demo, conflicts, hasData: hasData(), openGoals,
+    state, t: D.today(), tab, sync, testMode, demo, conflicts, hasData: hasData(), openGoals, timerOpen, stepOpen,
     showYesterday, badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
     account: account(), diag: diagnose(), notion: notionCtx(), brief: demo ? demoBrief() : notionEnabled() ? N.cached().brief : null,
   };
@@ -393,6 +395,8 @@ const actions = {
   'heat-day': (el) => openDialog('day', el.dataset.day),
   'probe-info': () => openDialog('probe'),
   'brief': () => openDialog('brief'),
+  'timer-open': () => { timerOpen = !timerOpen; render(); },
+  'step-card': () => { stepOpen = !stepOpen; saveJSON('schrittOffen', stepOpen); render(); },
   'goal-steps': (el) => {
     const id = el.dataset.id;
     openGoals = openGoals.includes(id) ? openGoals.filter((x) => x !== id) : [...openGoals, id];

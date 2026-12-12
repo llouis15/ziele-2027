@@ -83,7 +83,6 @@ p { margin: 0; }
 
 /* ---------- Heute ---------- */
 .heute-kopf { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.heute-links { display: flex; gap: 14px; }
 .kacheln { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 10px; }
 .kachel {
   position: relative; text-align: left; background: var(--karte); border: 2px solid #7C9FE0;
@@ -148,13 +147,10 @@ p { margin: 0; }
 .legende .punkt { display: inline-block; vertical-align: -1px; margin-right: 4px; }
 
 /* ---------- Fokus ---------- */
-.timer { text-align: center; }
 .modus { display: inline-flex; background: var(--linie); border-radius: 10px; padding: 3px; gap: 3px; }
 .modus button { border: 0; background: transparent; padding: 8px 16px; border-radius: 8px; min-height: 36px; }
 .modus button.an { background: var(--karte); font-weight: 600; }
 .timer-zeit { font-size: 64px; font-weight: 600; letter-spacing: .02em; margin: 14px 0 4px; font-variant-numeric: tabular-nums; }
-.timer-schritt { font-size: 14px; color: var(--text-leise); min-height: 20px; }
-.timer .knopfreihe { justify-content: center; margin-top: 14px; }
 .einstellungen { display: flex; gap: 12px; justify-content: center; margin-top: 14px; flex-wrap: wrap; }
 .einstellungen label { font-size: 13px; color: var(--text-leise); display: flex; align-items: center; gap: 6px; }
 .einstellungen input { width: 64px; min-height: 40px; padding: 6px 8px; border-radius: 8px; border: 1.5px solid var(--linie); background: var(--karte); text-align: center; }
@@ -311,3 +307,23 @@ p { margin: 0; }
 .pfeil { display: inline-block; width: 1em; color: var(--blau); }
 .ziel-schritte { padding: 0 0 12px 1.1em; }
 .ziel-schritte .schritt-neu { margin: 6px 0 8px; }
+/* Heute-Kopf mit Gestern-Symbol */
+.heute-kopf { flex-wrap: nowrap; align-items: center; }
+.heute-kopf h2 { flex: 1; min-width: 0; }
+.gestern-knopf { min-width: 44px; min-height: 44px; font-size: 18px; color: var(--blau); border-color: var(--hellblau); }
+/* Nächster Schritt einklappbar */
+.schritt-balken { display: flex; justify-content: space-between; align-items: center; width: 100%; margin-top: 10px; background: var(--blau); color: #fff; border: 0; border-radius: var(--radius); padding: 10px 14px; min-height: 44px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; text-align: left; }
+.schritt-karte .s-kopf { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.schritt-karte .s-zu { background: none; border: 0; padding: 6px 0; min-height: 36px; color: var(--hellblau-2); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+.schritt-karte .s-energie { background: none; border: 0; padding: 6px 0; min-height: 36px; color: #fff; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+/* Kompakter Timer */
+.timer-mini { padding: 8px 10px 8px 14px; }
+.timer-zeile { display: flex; align-items: center; gap: 10px; }
+.timer-anzeige { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; background: none; border: 0; padding: 4px 0; min-height: 44px; text-align: left; color: var(--navy); }
+.timer-mini .timer-zeit { font-size: 26px; font-weight: 600; margin: 0; font-variant-numeric: tabular-nums; }
+.timer-mini.offen .timer-zeit { font-size: 44px; }
+.timer-modus { font-size: 13px; color: var(--text-leise); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.timer-play { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--blau); color: #fff; font-size: 15px; }
+.timer-mini.laeuft .timer-zeit { color: var(--blau); }
+.timer-mehr { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0 4px; }
+.timer-mehr .einstellungen { margin: 0; width: 100%; display: flex; gap: 14px; }

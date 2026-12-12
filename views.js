@@ -49,7 +49,7 @@ export function header(ctx) {
   const pill = `<div class="kopf-knoepfe"><button type="button" class="pill ${sync.kind}" data-a="sync-now" aria-label="Sync-Status: ${esc(sync.text)}. Antippen synchronisiert jetzt">${esc(sync.text)}</button>
     <button type="button" class="zahnrad" data-a="settings" aria-label="Einstellungen${due ? ' – Backup fällig' : ''}">${GEAR}${due ? '<span class="zahnrad-punkt" aria-hidden="true"></span>' : ''}</button></div>`;
   if (tab !== 'dashboard') {
-    const titles = { fokus: 'Fokus', bingo: 'Ziele-Bingo', roadmap: 'Roadmap' };
+    const titles = { fokus: 'Bereiche', bingo: 'Ziele-Bingo', roadmap: 'Roadmap' };
     return `<div class="kopf-innen"><div class="kopf-zeile"><div><div class="kopf-titel">${titles[tab]}</div><div class="wort">2027 · DISZIPLIN</div></div>${pill}</div></div>`;
   }
   const ar = S.activeRatio(state, t);
@@ -139,21 +139,25 @@ function tiles(ctx, day) {
 
 function nextStepCard(ctx) {
   const { state, t, badDay } = ctx;
-  const s = M.nextStep(state, { small: badDay, t });
-  if (!s) {
-    return `<div class="schritt-karte"><div class="s-label">Teilschritte</div><div class="s-text">Keine offenen Teilschritte</div>
-      <div class="s-ziel">Neue Schritte legst du im Reiter Fokus oder in einem Ziel an.</div></div>`;
+  const label = `Nächster Schritt${badDay ? ' · wenig Energie' : ''}`;
+  if (!ctx.stepOpen) {
+    return `<button type="button" class="schritt-balken" data-a="step-card" aria-expanded="false"><span>${label}</span><span aria-hidden="true">▸</span></button>`;
   }
-  const g = M.getGoal(state, s.goalId);
+  const s = M.nextStep(state, { small: badDay, t });
+  const g = s ? M.getGoal(state, s.goalId) : null;
   return `<div class="schritt-karte">
-    <div class="s-label">${badDay ? 'Wenig Energie: ein kleiner Schritt reicht heute' : 'Nächster Schritt'}</div>
-    <div class="s-text">${esc(s.text)}</div>
-    <div class="s-ziel">${esc(g ? g.title : '')}${s.size === 'gross' ? ' · Arbeitsblock' : ''}</div>
-    <div class="knopfreihe">
-      <button type="button" class="knopf haupt" data-a="step-done" data-id="${s.id}">Erledigt</button>
-      <button type="button" class="knopf" data-a="step-skip" data-id="${s.id}">Überspringen</button>
-      <button type="button" class="knopf" data-a="step-timer" data-id="${s.id}">Timer</button>
+    <div class="s-kopf">
+      <button type="button" class="s-label s-zu" data-a="step-card" aria-expanded="true">${label} <span aria-hidden="true">▾</span></button>
+      <button type="button" class="s-energie" data-a="toggle-badday">${badDay ? 'Normaler Tag' : 'Wenig Energie?'}</button>
     </div>
+    ${s ? `<div class="s-text">${esc(s.text)}</div>
+    <div class="s-ziel">${esc(g ? g.title : '')}${s.size === 'gross' ? ' · Arbeitsblock' : ''}${badDay ? ' · ein kleiner Schritt reicht heute' : ''}</div>
+    <div class="knopfreihe">
+      <button type="button" class="knopf haupt" data-a="step-done" data-id="${esc(s.id)}">Erledigt</button>
+      <button type="button" class="knopf" data-a="step-skip" data-id="${esc(s.id)}">Überspringen</button>
+      <button type="button" class="knopf" data-a="step-timer" data-id="${esc(s.id)}">Timer</button>
+    </div>` : `<div class="s-text">Keine offenen Teilschritte</div>
+    <div class="s-ziel">Neue Schritte legst du im Reiter Bereiche an.</div>`}
   </div>`;
 }
 
@@ -386,24 +390,19 @@ function notionCard(ctx) {
 }
 
 export function dashboard(ctx) {
-  const { t, showYesterday, badDay, hasData } = ctx;
+  const { t, showYesterday, hasData } = ctx;
   if (!hasData) return banners(ctx) + onboarding();
   const day = showYesterday ? D.addDays(t, -1) : t;
   const dayLabel = D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' });
   const before = t < D.yearStart();
-  const probe = D.probeActive();
   const brief = briefInfo(ctx);
   return `${banners(ctx)}
     <section aria-label="Heute">
       <div class="heute-kopf"><h2>${showYesterday ? 'Gestern' : 'Heute'} ${!showYesterday && brief
         ? `<button type="button" class="datum-knopf" data-a="brief" aria-haspopup="dialog" aria-label="${esc(dayLabel)} – Morning Brief öffnen">· ${esc(dayLabel)} <span class="brief-punkt" aria-hidden="true">☀</span></button>`
         : `<span class="leise" style="font-weight:400">· ${esc(dayLabel)}</span>`}</h2>
-        <div class="heute-links">
-          <button type="button" class="link" data-a="toggle-yesterday">${showYesterday ? 'Zurück zu heute' : 'Gestern nachtragen'}</button>
-          ${showYesterday ? '' : `<button type="button" class="link" data-a="toggle-badday">${badDay ? 'Normaler Tag' : 'Wenig Energie?'}</button>`}
-        </div></div>
+        <button type="button" class="icon-knopf gestern-knopf" data-a="toggle-yesterday" aria-label="${showYesterday ? 'Zurück zu heute' : 'Gestern nachtragen'}" title="${showYesterday ? 'Zurück zu heute' : 'Gestern nachtragen'}">${showYesterday ? '↷' : '↶'}</button></div>
       ${before ? '<p class="leise klein" style="margin-top:4px">Gewohnheiten zählen ab 1. Januar. Teilschritte, die du schon vorher erledigst, zählen als Vorbereitung mit. <button type="button" class="link" data-a="probe-info">Schon im Dezember ausprobieren?</button></p>' : ''}
-      ${probe ? '<p class="leise klein" style="margin-top:4px">Probelauf: Alles zählt schon mit. Am 1. Januar startet die Zählung neu bei null. <button type="button" class="link" data-a="probe-info">Mehr</button></p>' : ''}
       <div class="kacheln">${tiles(ctx, day)}</div>
       ${showYesterday ? '' : nextStepCard(ctx)}
       ${recurringCard(ctx, day)}
@@ -412,30 +411,36 @@ export function dashboard(ctx) {
     ${heatmap(ctx)}`;
 }
 
-// ---------- Fokus ----------
+// ---------- Bereiche (Reiter-ID bleibt 'fokus') ----------
 export function fokus(ctx) {
   const { state } = ctx;
   const set = M.settings(state);
   const ts = ctx.timer;
   const step = ts.stepId ? M.allSteps(state).find((s) => s.id === ts.stepId && !s.deleted) : null;
-  return `<section class="karte timer" aria-label="Pomodoro-Timer">
-      <div class="modus" role="group" aria-label="Modus">
-        <button type="button" class="${ts.mode === 'arbeit' ? 'an' : ''}" data-a="timer-mode" data-m="arbeit">Arbeit</button>
-        <button type="button" class="${ts.mode === 'pause' ? 'an' : ''}" data-a="timer-mode" data-m="pause">Pause</button>
+  const open = !!ctx.timerOpen;
+  const full = (ts.mode === 'arbeit' ? set.pomodoroWork : set.pomodoroPause) * 60_000;
+  const play = ts.running
+    ? '<button type="button" class="timer-play" data-a="timer-pause" aria-label="Timer anhalten">❚❚</button>'
+    : `<button type="button" class="timer-play" data-a="timer-start" aria-label="Timer ${ts.remainingMs < full && ts.remainingMs > 0 ? 'fortsetzen' : 'starten'}">▶\uFE0E</button>`;
+  return `<section class="karte timer-mini${open ? ' offen' : ''}${ts.running ? ' laeuft' : ''}" aria-label="Pomodoro-Timer">
+      <div class="timer-zeile">
+        <button type="button" class="timer-anzeige" data-a="timer-open" aria-expanded="${open}" aria-label="Timer ${fmtTimer(remaining(ts))}, ${ts.mode === 'arbeit' ? 'Arbeit' : 'Pause'} – Einstellungen ${open ? 'zuklappen' : 'aufklappen'}">
+          <span class="timer-zeit" id="timerZeit" aria-live="off">${fmtTimer(remaining(ts))}</span>
+          <span class="timer-modus"${step ? ` title="${esc(step.text)}"` : ''}>${ts.mode === 'arbeit' ? 'Arbeit' : 'Pause'}${step ? ` · ${esc(step.text)}` : ''}</span>
+        </button>
+        ${play}
       </div>
-      <div class="timer-zeit" id="timerZeit" aria-live="off">${fmtTimer(remaining(ts))}</div>
-      <div class="timer-schritt">${step ? `Woran: ${esc(step.text)}` : 'Kein Schritt gewählt – tipp unten bei einem Ziel auf ◷'}</div>
-      <div class="knopfreihe">
-        ${ts.running
-          ? '<button type="button" class="knopf haupt" data-a="timer-pause">Pause</button>'
-          : `<button type="button" class="knopf haupt" data-a="timer-start">${ts.remainingMs < (ts.mode === 'arbeit' ? set.pomodoroWork : set.pomodoroPause) * 60_000 && ts.remainingMs > 0 ? 'Weiter' : 'Start'}</button>`}
-        <button type="button" class="knopf" data-a="timer-reset">Zurücksetzen</button>
-      </div>
-      <div class="einstellungen">
-        <label>Arbeit <input type="number" min="1" max="180" step="1" inputmode="numeric" value="${esc(set.pomodoroWork)}" data-f="pomodoroWork" aria-label="Arbeitszeit in Minuten"> Min</label>
-        <label>Pause <input type="number" min="1" max="60" step="1" inputmode="numeric" value="${esc(set.pomodoroPause)}" data-f="pomodoroPause" aria-label="Pausenzeit in Minuten"> Min</label>
-      </div>
-      <p class="leise klein" style="margin-top:12px">Während der Timer läuft, bleibt der Bildschirm an. Wird das iPhone gesperrt, kommt am Ende kein Ton – die Zeit stimmt aber, sobald du die App wieder öffnest.</p>
+      ${open ? `<div class="timer-mehr">
+        <div class="modus" role="group" aria-label="Modus">
+          <button type="button" class="${ts.mode === 'arbeit' ? 'an' : ''}" data-a="timer-mode" data-m="arbeit">Arbeit</button>
+          <button type="button" class="${ts.mode === 'pause' ? 'an' : ''}" data-a="timer-mode" data-m="pause">Pause</button>
+        </div>
+        <button type="button" class="knopf klein" data-a="timer-reset">Zurücksetzen</button>
+        <div class="einstellungen">
+          <label>Arbeit <input type="number" min="1" max="180" step="1" inputmode="numeric" value="${esc(set.pomodoroWork)}" data-f="pomodoroWork" aria-label="Arbeitszeit in Minuten"> Min</label>
+          <label>Pause <input type="number" min="1" max="60" step="1" inputmode="numeric" value="${esc(set.pomodoroPause)}" data-f="pomodoroPause" aria-label="Pausenzeit in Minuten"> Min</label>
+        </div>
+      </div>` : ''}
     </section>
     ${areasSection(ctx)}`;
 }
