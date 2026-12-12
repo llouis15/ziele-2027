@@ -159,5 +159,91 @@ ok(!M.getGoal(merge(s, backup, Number.MAX_SAFE_INTEGER).state, lesen.id), 'Zusam
 ok(!!M.getGoal(merge(s, restamp(backup), Number.MAX_SAFE_INTEGER).state, lesen.id), 'Backup wiederherstellen holt Gelöschtes zurück');
 ok(D.isoWeekKey('2026-07-02') === '2026-W27', 'Kalenderwoche im Sommer (Sommerzeit) korrekt');
 
+// ---- Wiederkehrende Aufgaben ----
+{
+  const r = emptyState();
+  const a = M.addArea(r, 'X');
+  const g = M.addGoal(r, { areaId: a.id, title: 'Monatsziel', kind: 'monatscheck', question: 'Geschafft?' }, '2026-12-12');
+  const wk = M.addRecurring(r, g.id, 'Report schreiben', 'woche', 7, '2026-12-12');
+  ok(M.occurrences(wk).length === 52, 'wöchentlich (Sonntag): 52 Termine in 2027');
+  ok(M.occurrences(wk)[0].opens === '2027-01-03' && M.occurrences(wk)[0].closes === '2027-01-09', 'erster Sonntag 03.01., nachholbar bis Samstag');
+  const me = M.addRecurring(r, g.id, 'Monatsende prüfen', 'monat-ende', 7, '2026-12-12');
+  const occ = M.occurrences(me);
+  ok(occ.length === 12 && occ[0].opens === '2027-01-27' && occ[0].closes === '2027-02-23', 'monatlich Ende: öffnet 27.01., offen bis vor dem nächsten Termin');
+  const dl = M.addRecurring(r, g.id, 'Täglich', 'taeglich', 7, '2026-12-12');
+  ok(M.occurrences(dl).length === 365, 'täglich: 365 Termine');
+  ok(M.recurringForDay(r, '2027-01-05').some((x) => x.r.id === wk.id && x.overdue), 'Sonntags-Aufgabe ist Dienstag noch nachholbar');
+  ok(!M.recurringForDay(r, '2027-01-02').some((x) => x.r.id === wk.id), 'vor dem ersten Termin nicht fällig');
+  M.setRecurringStatus(r, wk, '2027-01-03', 'erledigt', '2027-01-04');
+  ok(S.dayCounts(r).get('2027-01-04') === 1, 'erledigte wiederkehrende Aufgabe zählt am Erledigungstag');
+  M.setRecurringStatus(r, wk, '2027-01-10', 'entfaellt', '2027-01-10');
+  const rs = S.recurringStats(r, g.id);
+  ok(rs.total === 52 + 12 + 365 && rs.skipped === 1 && rs.done === 1, 'Statistik zählt Termine, entfällt und erledigt');
+  ok(rs.need === Math.ceil((rs.total - 1) * 0.8), 'Ziel: 80 % der Termine ohne entfallene');
+  const gp = S.goalProgress(r, g);
+  ok(gp.pct > 0 && gp.pct < 1 && /Wiederkehrend 1 von/.test(gp.text), 'wiederkehrende Aufgaben zählen in den Ziel-Fortschritt');
+  const late = M.addRecurring(r, g.id, 'Später angelegt', 'woche', 3, '2027-06-15');
+  ok(M.occurrences(late)[0].opens === '2027-06-16', 'mitten im Jahr angelegt: zählt ab dem nächsten Termin');
+  M.deleteGoal(r, g.id);
+  ok(!M.allRecurring(r).length, 'Ziel löschen löscht seine wiederkehrenden Aufgaben');
+  ok(validateState(JSON.parse(JSON.stringify(r))) === null, 'Stand mit wiederkehrenden Aufgaben ist gültig');
+  const badR = JSON.parse(JSON.stringify(r)); const rid = Object.keys(badR.collections.recurring)[0];
+  badR.collections.recurring[rid] = { ...badR.collections.recurring[rid], deleted: false, rhythm: 'stündlich', weekday: 1 };
+  ok(validateState(badR) !== null, 'ungültiger Rhythmus abgelehnt');
+}
+
+{
+  const q = emptyState();
+  const a = M.addArea(q, 'X');
+  const g = M.addGoal(q, { areaId: a.id, title: 'Arbeit schreiben', kind: 'meilenstein', quarters: [2, 3] }, '2026-12-12');
+  const w = M.addRecurring(q, g.id, 'Schreib drei Blöcke', 'woche', 6, '2026-12-12');
+  const occ = M.occurrences(w, g.quarters);
+  ok(occ.length === 26 && occ[0].opens >= '2027-04-01' && occ[occ.length - 1].opens <= '2027-09-30', 'Ziel mit Q2/Q3: wiederkehrende Termine nur in Q2 und Q3');
+  ok(!M.recurringForDay(q, '2027-03-13').length && M.recurringForDay(q, '2027-04-03').length === 1, 'außerhalb der Quartale nicht fällig');
+  const wt = M.addRecurring(q, g.id, 'Werktags', 'werktags', 7, '2026-12-12');
+  ok(M.occurrences(wt).length === 261, 'werktags: 261 Termine (Mo–Fr)');
+}
+
+// ---- Heatmap ----
+ok(S.heatLevel(0) === 0 && S.heatLevel(1) === 1 && S.heatLevel(3) === 3 && S.heatLevel(5) === 4 && S.heatLevel(9) === 5, 'Heatmap-Stufen 0–5');
+{
+  const h = emptyState();
+  S.setExternalDays({ '2027-02-02': 2 });
+  ok(S.dayCounts(h).get('2027-02-02') === 2 && S.activeDays(h).has('2027-02-02'), 'erledigte Notion-Aufgaben zählen für Heatmap und aktive Tage');
+  ok(S.dayDetails(h, '2027-02-02').some((x) => x.includes('Notion')), 'Tagesansicht nennt Notion-Aufgaben');
+  S.setExternalDays({});
+  const bad = JSON.parse(JSON.stringify(h)); bad.collections.settings = { main: { id: 'main', updatedAt: 1, notionUrl: 'https://evil.example/x' } };
+  ok(validateState(bad) !== null, 'fremde Adresse für die Notion-Brücke abgelehnt');
+}
+
+// ---- Befunde der Prüfung ----
+{
+  const v = emptyState();
+  const a = M.addArea(v, 'X');
+  const wg = M.addGoal(v, { areaId: a.id, title: 'Wochenziel', kind: 'wochencheck', question: 'Geschafft?' }, '2026-12-12');
+  M.setCheck(v, wg.id, '2027-W05', 'ja', '2027-02-05');
+  ok(validateState(JSON.parse(JSON.stringify(v))) === null, 'Stand mit beantwortetem Wochen-Check ist gültig (Sync bleibt möglich)');
+
+  const q1 = M.addGoal(v, { areaId: a.id, title: 'Nur Q1', kind: 'meilenstein', quarters: [1] }, '2026-12-12');
+  M.addStep(v, q1.id, 'Schritt');
+  M.setStepDone(v, M.stepsOfGoal(v, q1.id)[0].id, true, '2027-02-01');
+  M.addRecurring(v, q1.id, 'Zu spät angelegt', 'woche', 1, '2027-05-03');
+  ok(S.goalProgress(v, M.getGoal(v, q1.id)).pct === 99, 'Aufgabe ohne mögliche Termine halbiert den Fortschritt nicht');
+
+  const g = M.addGoal(v, { areaId: a.id, title: 'Report', kind: 'monatscheck' }, '2026-12-12');
+  const r = M.addRecurring(v, g.id, 'Report', 'woche', 7, '2026-12-12');
+  M.setRecurringStatus(v, r, '2027-01-03', 'erledigt', '2027-01-03');
+  const nr = M.rescheduleRecurring(v, r.id, { weekday: 6 }, '2027-03-10');
+  ok(nr.id !== r.id && M.getGoal(v, g.id) && list(v, 'recurring').find((x) => x.id === r.id).validTo === '2027-03-09', 'Wochentag ändern: alte Aufgabe endet gestern, neue gilt ab heute');
+  ok(S.recurringStats(v, g.id).done === 1, 'bisherige Erledigungen zählen nach der Änderung weiter');
+  ok(M.recurringOfGoal(v, g.id, { t: '2027-03-10' }).length === 1, 'im Ziel steht nur noch die laufende Aufgabe');
+  ok(M.occurrences(nr)[0].opens === '2027-03-13', 'neuer Rhythmus startet beim nächsten Samstag');
+
+  const wt = M.addRecurring(v, g.id, 'Werktags', 'werktags', 7, '2026-12-12');
+  const fri = M.occurrences(wt).find((o) => o.opens === '2027-01-08');
+  ok(fri && fri.closes === '2027-01-10', 'werktags: Freitag bleibt bis Sonntag nachholbar');
+  ok(M.recurringForDay(v, '2027-01-09').some((x) => x.r.id === wt.id), 'werktags-Aufgabe vom Freitag erscheint am Samstag');
+}
+
 console.log(fails ? `\n${fails} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden');
 process.exit(fails ? 1 : 0);

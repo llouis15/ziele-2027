@@ -11,6 +11,7 @@ import {
   account, setAccountEmail, signOut,
 } from './auth.js';
 import { syncWithDrive, fetchUserEmail, AuthError, NewerSchemaError } from './sync.js';
+import * as N from './notion.js';
 
 D.initClock();
 const testMode = isTestMode();
@@ -36,11 +37,77 @@ function isBadDay() { return loadJSON(badDayKey(), false); }
 
 function hasData() { return M.areas(state).length > 0; }
 
+// ---------- Notion ----------
+let notionLoading = false;
+function notionUrl() { return M.settings(state).notionUrl || ''; }
+function notionEnabled() { return !testMode && !!notionUrl(); }
+function notionCtx() {
+  if (!notionEnabled()) return { enabled: false };
+  return { enabled: true, loading: notionLoading, ...N.cached() };
+}
+function applyNotionDays() { S.setExternalDays(notionEnabled() ? N.cached().doneDays : {}); }
+
+async function refreshNotion({ quiet = true } = {}) {
+  if (!notionEnabled() || notionLoading) return;
+  const token = getToken();
+  if (!token) { if (!quiet) toast('Für Notion bitte zuerst mit Google verbinden'); return; }
+  notionLoading = true;
+  safeRender();
+  try {
+    await N.refresh(notionUrl(), token, D.today());
+  } catch (e) {
+    if (!quiet) toast(e.message);
+  } finally {
+    notionLoading = false;
+    applyNotionDays();
+    safeRender();
+    renderSettingsSafely();
+  }
+}
+
+const notionBusy = new Set(); // gegen Doppeltipps
+async function notionDone(id) {
+  if (notionBusy.has(id)) return;
+  const token = getToken();
+  if (!token) { toast('Für Notion bitte zuerst mit Google verbinden'); return; }
+  const task = N.taskOf(id);
+  if (!task) return;
+  const undo = !!task.doneDay;
+  const day = undo ? task.doneDay : D.today();
+  notionBusy.add(id);
+  N.setLocalDone(id, D.today(), !undo);
+  applyNotionDays();
+  render();
+  try {
+    if (undo) {
+      await N.markUndone(notionUrl(), token, id, day, task.prev);
+      toast('In Notion wieder geöffnet');
+    } else {
+      N.setPrev(id, await N.markDone(notionUrl(), token, id, day));
+      toast('In Notion erledigt – nochmal tippen macht es rückgängig');
+    }
+  } catch (e) {
+    N.setLocalDone(id, D.today(), undo); // zurücknehmen
+    applyNotionDays();
+    render();
+    toast(`Notion: ${e.message}`);
+  } finally {
+    notionBusy.delete(id);
+  }
+}
+
+// Einstellungen nicht neu zeichnen, während dort gerade getippt wird
+function renderSettingsSafely() {
+  const a = document.activeElement;
+  if (a && a.closest && a.closest('#dlg') && a.matches('input, textarea, select')) return;
+  if (dialog && dialog.kind === 'settings') renderDialog();
+}
+
 function ctx() {
   return {
     state, t: D.today(), tab, sync, testMode, conflicts, hasData: hasData(),
     showYesterday, badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
-    account: account(), diag: diagnose(),
+    account: account(), diag: diagnose(), notion: notionCtx(),
   };
 }
 
@@ -84,6 +151,7 @@ function renderDialog() {
     html = V.sessionDialog(c, s);
   } else if (kind === 'review') html = V.reviewDialog(c, arg);
   else if (kind === 'settings') html = V.settingsDialog(c);
+  else if (kind === 'day') html = V.dayDialog(c, arg);
   else if (kind === 'html') html = arg;
   const box = $('dlgInhalt');
   const scroll = $('dlg').scrollTop;
@@ -148,7 +216,7 @@ function commit(fn, { redrawDialog = true } = {}) {
 function setSync(text, kind = '') {
   sync = { text, kind };
   const pill = document.querySelector('.pill');
-  if (pill) { pill.textContent = text; pill.className = `pill ${kind}`; pill.setAttribute('aria-label', `Sync-Status: ${text}. Antippen synchronisiert und öffnet die Einstellungen`); }
+  if (pill) { pill.textContent = text; pill.className = `pill ${kind}`; pill.setAttribute('aria-label', `Sync-Status: ${text}. Antippen synchronisiert jetzt`); }
 }
 
 let syncTimer = null;
@@ -206,6 +274,8 @@ async function runSync({ allowRedirect = false } = {}) {
     lastError = '';
     setSync(`Sync ✓ ${new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`, 'ok');
     if (changedMeanwhile) syncAgain = true;
+    applyNotionDays();
+    if (notionEnabled() && Date.now() - N.cached().at > 5 * 60_000) refreshNotion();
     if (JSON.stringify(state.collections) !== before) {
       safeRender();
       // Offene Dialoge mit Eingaben nicht neu zeichnen (Getipptes ginge verloren).
@@ -219,7 +289,7 @@ async function runSync({ allowRedirect = false } = {}) {
     else setSync('Sync-Fehler', 'warn');
   } finally {
     syncing = false;
-    if (dialog && dialog.kind === 'settings') renderDialog();
+    renderSettingsSafely();
     if (syncAgain) scheduleSync(500);
   }
 }
@@ -270,7 +340,7 @@ const actions = {
   'settings': () => { openDialog('settings'); runSync({ allowRedirect: false }); },
   'dlg-close': () => closeDialog(),
   'login': () => { try { startSignIn({ silent: false }); } catch (e) { toast(e.message); } },
-  'logout': () => { signOut(); setSync('Nicht verbunden', 'warn'); renderDialog(); },
+  'logout': () => { signOut(); N.clear(); applyNotionDays(); setSync('Nicht verbunden', 'warn'); render(); renderDialog(); },
   'sync-now': () => runSync(),
   'export': () => exportData(),
   'import': () => { $('importFile').value = ''; $('importFile').click(); },
@@ -298,6 +368,24 @@ const actions = {
   'conflict-clear': () => { conflicts = []; saveJSON('conflicts2', conflicts); render(); renderDialog(); },
 
   'toggle-yesterday': () => { showYesterday = !showYesterday; render(); },
+  'heat-day': (el) => openDialog('day', el.dataset.day),
+  'rec-toggle': (el) => {
+    const r = M.allRecurring(state).find((x) => x.id === el.dataset.id);
+    if (!r) return;
+    const cur = M.recurringStatus(state, r.id, el.dataset.p);
+    commit(() => M.setRecurringStatus(state, r, el.dataset.p, cur === 'erledigt' ? null : 'erledigt', el.dataset.day));
+    if (cur !== 'erledigt') toast('Erledigt');
+  },
+  'rec-skip': (el) => {
+    const r = M.allRecurring(state).find((x) => x.id === el.dataset.id);
+    if (!r) return;
+    const cur = M.recurringStatus(state, r.id, el.dataset.p);
+    commit(() => M.setRecurringStatus(state, r, el.dataset.p, cur === 'entfaellt' ? null : 'entfaellt', el.dataset.day));
+    if (cur !== 'entfaellt') toast('Entfällt diesmal – zählt nicht gegen dich');
+  },
+  'rec-del': (el) => commit(() => M.deleteRecurring(state, el.dataset.id)),
+  'notion-done': (el) => notionDone(el.dataset.id),
+  'notion-refresh': () => refreshNotion({ quiet: false }),
   'toggle-badday': () => { saveJSON(badDayKey(), !isBadDay()); render(); },
   'habit': (el) => commit(() => M.toggleHabit(state, el.dataset.id, el.dataset.day)),
   'session': (el) => {
@@ -412,6 +500,13 @@ const forms = {
     const inp = document.querySelector('[data-form="dlg-step-add"] input[name="text"]');
     if (inp) inp.focus();
   },
+  'rec-add': (f) => {
+    const text = f.text.value.trim();
+    if (!text) return;
+    commit(() => M.addRecurring(state, f.dataset.goal, text, f.rhythm.value, Number(f.weekday.value)));
+    const inp = document.querySelector('[data-form="rec-add"] input[name="text"]');
+    if (inp) inp.focus();
+  },
   'plan-add': (f) => {
     const label = f.label.value.trim();
     if (!label) return;
@@ -492,6 +587,20 @@ function onFieldChange(el) {
     const v = el.value.trim();
     if (!v) return;
     commit(() => M.updateStep(state, id, { [el.dataset.stepF]: v }), { redrawDialog: false });
+  } else if (el.dataset.recF) {
+    const f = el.dataset.recF;
+    const v = f === 'weekday' ? Number(el.value) : el.value.trim();
+    if (!v) return;
+    if (f === 'text') { commit(() => M.updateRecurring(state, id, { text: v }), { redrawDialog: false }); return; }
+    // Rhythmus/Wochentag: gilt ab heute, bisherige Termine bleiben unverändert
+    commit(() => M.rescheduleRecurring(state, id, { [f]: v }));
+    toast('Gilt ab heute – bisherige Termine bleiben, wie sie waren');
+  } else if (el.matches('[data-notion-url]')) {
+    const v = el.value.trim();
+    if (v && !N.URL_RE.test(v)) { toast('Die Adresse muss mit https://script.google.com/macros/s/ beginnen und auf /exec enden'); return; }
+    commit(() => M.setSettings(state, { notionUrl: v }), { redrawDialog: false });
+    applyNotionDays();
+    if (v) refreshNotion({ quiet: false });
   } else if (el.dataset.planF) {
     const p = M.trainingPlan(state).find((x) => x.id === id);
     if (!p) return;
@@ -534,7 +643,7 @@ function bindEvents() {
   });
   document.addEventListener('change', (e) => {
     const el = e.target;
-    if (el.matches('[data-goal-f],[data-goal-q],[data-step-f],[data-plan-f],[data-f]')) onFieldChange(el);
+    if (el.matches('[data-goal-f],[data-goal-q],[data-step-f],[data-rec-f],[data-plan-f],[data-f],[data-notion-url]')) onFieldChange(el);
   });
   $('dlg').addEventListener('close', () => { dialog = null; });
   $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) closeDialog(); }); // Klick auf den Hintergrund
@@ -595,6 +704,7 @@ function init() {
   }
   bindEvents();
   initTimer();
+  applyNotionDays();
   render();
   if (testMode) setSync('Testmodus', 'warn');
   else runSync({ allowRedirect: true });

@@ -4,7 +4,7 @@
 import { upsert, remove, list, get, newId } from './store.js';
 import {
   today, addDays, inYear, monthKey, isoWeekKey, lastDayOfMonth, weekMonday, yearMonths, yearWeeks,
-  quarterOf, weekday, yearStart, YEAR,
+  quarterOf, weekday, yearStart, yearEnd, yearDays, YEAR,
 } from './dates.js';
 
 export const KINDS = {
@@ -70,6 +70,7 @@ export function addGoal(state, data, t = today()) {
 export function updateGoal(state, id, data) { return upsert(state, 'goals', id, data); }
 export function deleteGoal(state, id) {
   for (const s of stepsOfGoal(state, id, { all: true })) remove(state, 'steps', s.id);
+  for (const r of recurringOfGoal(state, id, { all: true })) remove(state, 'recurring', r.id);
   remove(state, 'goals', id);
 }
 export function moveGoal(state, id, dir) {
@@ -226,6 +227,109 @@ export function moveSession(state, s, toDay) {
 
 export function addExtraSession(state, day, label) {
   return upsert(state, 'trainingExtra', newId(), { day, label, done: false });
+}
+
+// ---------- Wiederkehrende Aufgaben ----------
+// Rhythmus: täglich, werktags (Mo–Fr), wöchentlich (an einem Wochentag), monatlich am Anfang oder am Ende.
+// Jeder Termin bleibt offen, bis der nächste Termin beginnt ("bis zum nächsten Mal nachholbar").
+// Hat das Ziel Quartale, gibt es Termine nur in diesen Quartalen.
+export const RHYTHMS = {
+  taeglich: 'täglich',
+  werktags: 'werktags (Mo–Fr)',
+  woche: 'wöchentlich',
+  'monat-anfang': 'monatlich, Anfang',
+  'monat-ende': 'monatlich, Ende',
+};
+
+// all=false: nur laufende Aufgaben (für die Bearbeitung); all=true: auch beendete (für die Statistik)
+export function recurringOfGoal(state, goalId, { all = false, t = today() } = {}) {
+  return list(state, 'recurring')
+    .filter((r) => r.goalId === goalId && (all || !r.validTo || r.validTo >= t))
+    .sort(byOrder);
+}
+export function allRecurring(state) {
+  const active = new Set(goals(state).filter((g) => !g.placeholder).map((g) => g.id));
+  return list(state, 'recurring').filter((r) => active.has(r.goalId)).sort(byOrder);
+}
+export function addRecurring(state, goalId, text, rhythm = 'woche', wd = 7, t = today()) {
+  const order = Math.max(0, ...recurringOfGoal(state, goalId).map((r) => r.order ?? 0)) + 1;
+  const validFrom = t < yearStart() ? yearStart() : t;
+  return upsert(state, 'recurring', newId(), { goalId, text, rhythm, weekday: wd, order, validFrom });
+}
+export function updateRecurring(state, id, data) { return upsert(state, 'recurring', id, data); }
+
+// Rhythmus oder Wochentag ändern: Die bisherige Aufgabe endet gestern (ihre erledigten Termine bleiben),
+// ab heute gilt eine neue mit dem neuen Rhythmus. So wird nichts rückwirkend umgedeutet.
+export function rescheduleRecurring(state, id, data, t = today()) {
+  const r = get(state, 'recurring', id);
+  if (!r) return null;
+  const next = { ...r, ...data };
+  const effective = t < yearStart() ? yearStart() : t;
+  if ((r.validFrom || yearStart()) >= effective) return upsert(state, 'recurring', id, data); // noch kein Termin vorbei
+  upsert(state, 'recurring', id, { validTo: addDays(effective, -1) });
+  return upsert(state, 'recurring', newId(), {
+    goalId: r.goalId, text: r.text, rhythm: next.rhythm, weekday: next.weekday, order: r.order, validFrom: effective,
+  });
+}
+export function deleteRecurring(state, id) { remove(state, 'recurring', id); }
+
+// Alle Termine einer Aufgabe in 2027: { period, opens, closes }
+const occCache = new Map();
+export function occurrences(r, quarters = []) {
+  const qs = Array.isArray(quarters) ? quarters : [];
+  const key = `${r.rhythm}|${r.weekday}|${r.validFrom}|${r.validTo || ''}|${qs.join(',')}`;
+  if (occCache.has(key)) return occCache.get(key);
+  let out = [];
+  const from = r.validFrom || yearStart();
+  if (r.rhythm === 'taeglich' || r.rhythm === 'werktags') {
+    for (const d of yearDays()) {
+      if (d < from || (r.rhythm === 'werktags' && weekday(d) > 5)) continue;
+      // werktags: Freitag bleibt übers Wochenende nachholbar
+      out.push({ period: d, opens: d, closes: r.rhythm === 'werktags' && weekday(d) === 5 ? addDays(d, 2) : d });
+    }
+  } else if (r.rhythm === 'woche') {
+    const wd = Number(r.weekday) || 7;
+    for (const d of yearDays()) {
+      if (weekday(d) !== wd) continue;
+      const closes = addDays(d, 6);
+      if (d >= from) out.push({ period: d, opens: d, closes });
+    }
+  } else {
+    const months = yearMonths();
+    const opensOf = (m) => (r.rhythm === 'monat-anfang' ? `${m}-01` : addDays(lastDayOfMonth(m), -4));
+    months.forEach((m, i) => {
+      const opens = opensOf(m);
+      const closes = i + 1 < months.length ? addDays(opensOf(months[i + 1]), -1) : addDays(opens, r.rhythm === 'monat-anfang' ? 30 : 9);
+      if (opens >= from) out.push({ period: m, opens, closes });
+    });
+  }
+  if (qs.length) out = out.filter((o) => qs.includes(quarterOf(o.opens)));
+  if (r.validTo) out = out.filter((o) => o.opens <= r.validTo);
+  occCache.set(key, out);
+  return out;
+}
+
+export function recurringStatus(state, recId, period) {
+  const e = get(state, 'recurringLog', `${recId}|${period}`);
+  return e ? e.status : 'offen';
+}
+// status: 'erledigt' | 'entfaellt' | null (= wieder offen)
+export function setRecurringStatus(state, r, period, status, t = today()) {
+  const id = `${r.id}|${period}`;
+  if (!status) { remove(state, 'recurringLog', id); return; }
+  upsert(state, 'recurringLog', id, { recId: r.id, goalId: r.goalId, period, status, day: t });
+}
+
+// Was ist an diesem Tag fällig (oder noch nachholbar)?
+export function recurringForDay(state, day) {
+  const out = [];
+  for (const r of allRecurring(state)) {
+    const g = getGoal(state, r.goalId);
+    const occ = occurrences(r, g && g.quarters).find((o) => o.opens <= day && day <= o.closes);
+    if (!occ) continue;
+    out.push({ r, occ, status: recurringStatus(state, r.id, occ.period), overdue: occ.opens < day });
+  }
+  return out;
 }
 
 // ---------- Monats-/Wochen-Checks ----------

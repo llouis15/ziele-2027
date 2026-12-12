@@ -6,19 +6,82 @@ import {
 } from './dates.js';
 import {
   goals, stepsOfGoal, sessionsForDay, checkPeriods, getCheck, bingoCells, habitDone,
+  recurringOfGoal, occurrences, recurringStatus, getGoal,
 } from './model.js';
 
-// Alle Tage 2027, an denen irgendetwas abgehakt wurde.
-export function activeDays(state) {
-  const days = new Set();
-  const add = (d) => { if (d && inYear(d)) days.add(d); };
+// Erledigte Notion-Aufgaben pro Tag (kommen nicht aus dem Sync, sondern direkt von der Notion-Brücke).
+let externalDays = {};
+export function setExternalDays(map) { externalDays = map || {}; }
+
+// Wie viel wurde an jedem Tag 2027 erledigt? Map Tag → Anzahl (für Heatmap, aktive Tage, Serie).
+export function dayCounts(state) {
+  const m = new Map();
+  const add = (d, n = 1) => { if (d && inYear(d)) m.set(d, (m.get(d) || 0) + n); };
   for (const h of list(state, 'habitLog')) if (h.done) add(h.day);
   for (const s of list(state, 'steps')) if (s.done) add(s.doneDay);
   for (const l of list(state, 'trainingLog')) if (l.status === 'erledigt') add(l.id.split('|')[1]);
   for (const x of list(state, 'trainingExtra')) if (x.done) add(x.day);
   for (const c of list(state, 'checks')) add(c.answeredDay);
   for (const g of list(state, 'goals')) if (g.done) add(g.doneDay);
+  for (const r of list(state, 'recurringLog')) if (r.status === 'erledigt') add(r.day);
+  for (const [d, n] of Object.entries(externalDays)) add(d, Number(n) || 0);
+  return m;
+}
+
+// Alle Tage 2027, an denen irgendetwas abgehakt wurde.
+export function activeDays(state) {
+  const days = new Set();
+  for (const [d, n] of dayCounts(state)) if (n > 0) days.add(d);
   return days;
+}
+
+// Heatmap-Stufe 0–5 aus der Anzahl
+export function heatLevel(n) {
+  if (!n) return 0;
+  if (n === 1) return 1;
+  if (n === 2) return 2;
+  if (n === 3) return 3;
+  if (n <= 5) return 4;
+  return 5;
+}
+
+// Was wurde an einem Tag erledigt? Liste von Texten für die Tagesansicht.
+export function dayDetails(state, day) {
+  const out = [];
+  const gTitle = (id) => { const g = getGoal(state, id); return g ? (g.habitLabel || g.title) : ''; };
+  for (const h of list(state, 'habitLog')) if (h.done && h.day === day) out.push(`Gewohnheit: ${gTitle(h.goalId)}`);
+  for (const s of list(state, 'steps')) if (s.done && s.doneDay === day) out.push(`Teilschritt: ${s.text}`);
+  for (const ss of sessionsForDay(state, day)) if (ss.done) out.push(`Training: ${ss.label}`);
+  for (const r of list(state, 'recurringLog')) {
+    if (r.status !== 'erledigt' || r.day !== day) continue;
+    const rec = list(state, 'recurring').find((x) => x.id === r.recId);
+    out.push(`Wiederkehrend: ${rec ? rec.text : gTitle(r.goalId)}`);
+  }
+  for (const c of list(state, 'checks')) if (c.answeredDay === day) out.push(`Check: ${gTitle(c.goalId)} – ${c.value === 'ja' ? 'Ja' : 'Nein'}`);
+  for (const g of list(state, 'goals')) if (g.done && g.doneDay === day) out.push(`Ziel erreicht: ${g.title}`);
+  const n = Number(externalDays[day]) || 0;
+  if (n) out.push(`${n} Notion-${n === 1 ? 'Aufgabe' : 'Aufgaben'}`);
+  return out;
+}
+
+// ---------- Wiederkehrende Aufgaben eines Ziels ----------
+// Ziel: 80 % der Termine im Jahr ("entfällt" zählt nicht mit).
+export function recurringStats(state, goalId) {
+  const recs = recurringOfGoal(state, goalId, { all: true });
+  const g = getGoal(state, goalId);
+  let total = 0;
+  let skipped = 0;
+  let done = 0;
+  for (const r of recs) {
+    for (const o of occurrences(r, g && g.quarters)) {
+      total++;
+      const st = recurringStatus(state, r.id, o.period);
+      if (st === 'entfaellt') skipped++;
+      else if (st === 'erledigt') done++;
+    }
+  }
+  const need = Math.ceil((total - skipped) * 0.8);
+  return { count: recs.length, total, skipped, done, need, share: need ? Math.min(1, done / need) : 0 };
 }
 
 // "12/14": aktive Tage / bisherige Tage 2027 (inkl. heute).
@@ -81,6 +144,16 @@ export function trainingStats(state, t = today()) {
 
 // ---------- Fortschritt pro Ziel (0–100) ----------
 export function goalProgress(state, g, t = today(), cache = {}) {
+  const base = baseProgress(state, g, t, cache);
+  if (base.pct == null) return base;
+  const rs = recurringStats(state, g.id);
+  if (!rs.count || rs.total - rs.skipped === 0) return base; // keine möglichen Termine → zählt nicht
+  const text = `${base.text} · Wiederkehrend ${rs.done} von ${rs.need}`;
+  if (g.kind === 'meilenstein' && g.done) return { pct: 100, text };
+  return { pct: (base.pct + rs.share * 100) / 2, text };
+}
+
+function baseProgress(state, g, t, cache) {
   if (g.placeholder) return { pct: null, text: 'Platzhalter – wird beim Quartals-Check festgelegt' };
   const steps = stepsOfGoal(state, g.id, { all: true });
   const stepsDone = steps.filter((s) => s.done).length;

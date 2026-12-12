@@ -2,7 +2,7 @@
 // Jeder Eintrag: { id, updatedAt, deleted, ...daten }. Gelöschte Einträge bleiben als Grabstein erhalten,
 // damit sie beim Sync nicht von einem anderen Gerät "wiederbelebt" werden.
 
-export const SCHEMA = 1;
+export const SCHEMA = 2; // 2: wiederkehrende Aufgaben (recurring, recurringLog)
 const PREFIX = 'ziele2027';
 
 export function isTestMode() {
@@ -127,7 +127,7 @@ export function merge(local, remote, lastSyncAt = 0) {
 // Gibt null zurück, wenn alles passt, sonst eine Fehlermeldung.
 const KNOWN = new Set([
   'areas', 'goals', 'steps', 'habitLog', 'trainingPlan', 'trainingLog', 'trainingExtra', 'checks',
-  'bingo', 'quarters', 'reviews', 'reviewItems', 'settings', 'test',
+  'bingo', 'quarters', 'reviews', 'reviewItems', 'settings', 'test', 'recurring', 'recurringLog',
 ]);
 const ID_RE = /^[A-Za-z0-9_.:|-]{1,120}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -155,7 +155,16 @@ export function validateState(data) {
       }
       if (e.quarters != null && (!Array.isArray(e.quarters) || !e.quarters.every((q) => [1, 2, 3, 4].includes(q)))) return 'Quartalsangabe ist beschädigt.';
       if (name === 'trainingPlan' && !(Number.isInteger(e.weekday) && e.weekday >= 1 && e.weekday <= 7)) return 'Trainingsplan ist beschädigt.';
+      if (name === 'recurring') {
+        if (!['taeglich', 'werktags', 'woche', 'monat-anfang', 'monat-ende'].includes(e.rhythm)) return 'Rhythmus einer wiederkehrenden Aufgabe ist beschädigt.';
+        if (typeof e.text !== 'string') return 'Text einer wiederkehrenden Aufgabe fehlt.';
+        if (!(Number.isInteger(e.weekday) && e.weekday >= 1 && e.weekday <= 7)) return 'Wochentag einer wiederkehrenden Aufgabe ist beschädigt.';
+      }
+      if (name === 'recurringLog' && !['erledigt', 'entfaellt'].includes(e.status)) return 'Eintrag einer wiederkehrenden Aufgabe ist beschädigt.';
+      if (e.period != null && !/^\d{4}-(\d{2}(-\d{2})?|W\d{2})$/.test(String(e.period))) return `Zeitraum in ${name} ist beschädigt.`;
+      if (e.recId != null && !ID_RE.test(String(e.recId))) return `Verweis in ${name} ist beschädigt.`;
       if (name === 'settings') {
+        if (e.notionUrl != null && e.notionUrl !== '' && !/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/.test(String(e.notionUrl))) return 'Adresse der Notion-Brücke ist beschädigt.';
         for (const k of ['pomodoroWork', 'pomodoroPause', 'lastExportAt']) {
           if (e[k] != null && (typeof e[k] !== 'number' || !Number.isFinite(e[k]) || e[k] < 0)) return 'Einstellungen sind beschädigt.';
         }

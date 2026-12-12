@@ -33,9 +33,19 @@ function ring(t) {
   </svg>`;
 }
 
+const GEAR = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" aria-hidden="true">
+  <circle cx="12" cy="12" r="8.4" stroke-width="3.2" stroke-dasharray="2.65 2.63"/><circle cx="12" cy="12" r="6" stroke-width="2.2"/><circle cx="12" cy="12" r="2.1" stroke-width="2"/></svg>`;
+
+export function backupDue(ctx) {
+  const set = M.settings(ctx.state);
+  return ctx.hasData && !ctx.testMode && Date.now() - (set.lastExportAt || 0) > 30 * 86_400_000;
+}
+
 export function header(ctx) {
   const { state, t, tab, sync } = ctx;
-  const pill = `<button type="button" class="pill ${sync.kind}" data-a="settings" aria-label="Sync-Status: ${esc(sync.text)}. Antippen synchronisiert und öffnet die Einstellungen">${esc(sync.text)}</button>`;
+  const due = backupDue(ctx);
+  const pill = `<div class="kopf-knoepfe"><button type="button" class="pill ${sync.kind}" data-a="sync-now" aria-label="Sync-Status: ${esc(sync.text)}. Antippen synchronisiert jetzt">${esc(sync.text)}</button>
+    <button type="button" class="zahnrad" data-a="settings" aria-label="Einstellungen${due ? ' – Backup fällig' : ''}">${GEAR}${due ? '<span class="zahnrad-punkt" aria-hidden="true"></span>' : ''}</button></div>`;
   if (tab !== 'dashboard') {
     const titles = { fokus: 'Fokus', bingo: 'Ziele-Bingo', roadmap: 'Roadmap' };
     return `<div class="kopf-innen"><div class="kopf-zeile"><div><div class="kopf-titel">${titles[tab]}</div><div class="wort">2027 · DISZIPLIN</div></div>${pill}</div></div>`;
@@ -69,11 +79,6 @@ function banners(ctx) {
   if (q && hasData) {
     h += `<div class="hinweis"><b>Quartals-Check ${q}</b> ist fällig: Pro Ziel entscheidest du, ob du es behältst, kleiner machst oder loslässt.
       <div class="knopfreihe"><button type="button" class="knopf haupt klein" data-a="review" data-q="${q}">Quartals-Check starten</button></div></div>`;
-  }
-  const set = M.settings(state);
-  if (hasData && !testMode && Date.now() - (set.lastExportAt || 0) > 30 * 86_400_000) {
-    h += `<div class="hinweis">Monatliches Backup: Sicher deine Daten als Datei (z. B. in iCloud oder OneDrive).
-      <div class="knopfreihe"><button type="button" class="knopf klein" data-a="export">Backup exportieren</button></div></div>`;
   }
   if (conflicts.length) {
     h += `<div class="hinweis warn">${conflicts.length === 1 ? 'Ein Eintrag wurde' : `${conflicts.length} Einträge wurden`} auf zwei Geräten unterschiedlich geändert. Behalten wurde jeweils die neuere Version.
@@ -129,7 +134,7 @@ function nextStepCard(ctx) {
   }
   const g = M.getGoal(state, s.goalId);
   return `<div class="schritt-karte">
-    <div class="s-label">${badDay ? 'Kleinster Schritt für heute' : 'Nächster Schritt'}</div>
+    <div class="s-label">${badDay ? 'Wenig Energie: ein kleiner Schritt reicht heute' : 'Nächster Schritt'}</div>
     <div class="s-text">${esc(s.text)}</div>
     <div class="s-ziel">${esc(g ? g.title : '')}${s.size === 'gross' ? ' · Arbeitsblock' : ''}</div>
     <div class="knopfreihe">
@@ -197,17 +202,76 @@ function areasSection(ctx) {
   return h;
 }
 
-function dots(ctx) {
+const MONTH_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+
+function heatmap(ctx) {
   const { state, t } = ctx;
+  const counts = S.dayCounts(state);
+  let months = '';
+  D.yearMonths().forEach((m, mi) => {
+    const first = `${m}-01`;
+    let cells = '<span class="wt">M</span><span class="wt">D</span><span class="wt">M</span><span class="wt">D</span><span class="wt">F</span><span class="wt">S</span><span class="wt">S</span>';
+    for (let i = 1; i < D.weekday(first); i++) cells += '<span></span>';
+    for (let d = first; d <= D.lastDayOfMonth(m); d = D.addDays(d, 1)) {
+      const n = counts.get(d) || 0;
+      const lvl = S.heatLevel(n);
+      const future = d > t;
+      cells += `<button type="button" class="tag s${lvl}${future ? ' zukunft' : ''}${d === t ? ' heute' : ''}" data-a="heat-day" data-day="${d}" aria-label="${esc(D.fmtDay(d))}: ${n} erledigt"></button>`;
+    }
+    months += `<div class="monat"><div class="monat-name">${MONTH_SHORT[mi]}</div><div class="monat-grid">${cells}</div></div>`;
+  });
   const act = S.activeDays(state);
-  let h = '';
-  for (const d of D.yearDays()) {
-    const cls = act.has(d) ? 'aktiv' : d > t ? 'zukunft' : '';
-    h += `<span class="punkt ${cls} ${d === t ? 'heute' : ''}" title="${esc(D.fmtDay(d))}"></span>`;
+  return `<div class="abschnitt"><h2>2027 im Kalender</h2></div>
+    <div class="karte"><div class="heatmap" role="group" aria-label="${act.size} aktive Tage von 365">${months}</div>
+    <div class="legende-heat"><span>weniger</span>${[0, 1, 2, 3, 4, 5].map((l) => `<span class="tag s${l}" aria-hidden="true"></span>`).join('')}<span>mehr</span></div>
+    <p class="leise klein" style="margin-top:6px">Je mehr du an einem Tag erledigst, desto dunkler das Feld. Tipp auf einen Tag für Details.</p></div>`;
+}
+
+export function dayDialog(ctx, day) {
+  const items = S.dayDetails(ctx.state, day);
+  const title = D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const body = day > ctx.t
+    ? '<p class="leise">Dieser Tag kommt noch.</p>'
+    : items.length
+      ? `<p class="leise" style="margin-bottom:8px">${S.dayCounts(ctx.state).get(day) || 0} erledigt</p><ul class="tag-liste">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
+      : '<p class="leise">An diesem Tag ist nichts abgehakt. Kein Drama – es geht einfach weiter.</p>';
+  return dlgFrame(title, body);
+}
+
+function recurringCard(ctx, day) {
+  const items = M.recurringForDay(ctx.state, day);
+  if (!items.length) return '';
+  const rows = items.map(({ r, occ, status, overdue }) => {
+    const g = M.getGoal(ctx.state, r.goalId);
+    const done = status === 'erledigt';
+    const skip = status === 'entfaellt';
+    const until = r.rhythm === 'taeglich' || r.rhythm === 'werktags' ? '' : ` · nachholbar bis ${esc(D.fmtDay(occ.closes, { weekday: 'short', day: 'numeric', month: 'numeric' }))}`;
+    return `<li class="${skip ? 'entfallen' : ''}">
+      <button type="button" class="haken ${done ? 'an' : ''}" data-a="rec-toggle" data-id="${esc(r.id)}" data-p="${esc(occ.period)}" data-day="${day}" aria-pressed="${done}" aria-label="${esc(r.text)} ${done ? 'erledigt' : 'abhaken'}" ${skip ? 'disabled' : ''}>${done ? '✓' : ''}</button>
+      <div class="schritt-text">${esc(r.text)}<small>${esc(g ? g.title : '')} · ${esc(M.RHYTHMS[r.rhythm])}${overdue && !done && !skip ? until : ''}</small></div>
+      ${done ? '' : `<button type="button" class="link klein" data-a="rec-skip" data-id="${esc(r.id)}" data-p="${esc(occ.period)}" data-day="${day}">${skip ? 'doch machen' : 'entfällt'}</button>`}
+    </li>`;
+  }).join('');
+  return `<div class="karte" style="margin-top:10px"><h3 style="margin-bottom:4px">Wiederkehrend</h3><ul class="schritt-liste">${rows}</ul></div>`;
+}
+
+function notionCard(ctx) {
+  const n = ctx.notion;
+  if (!n || !n.enabled) return '';
+  const when = n.at ? new Date(n.at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '';
+  let rows = '';
+  for (const task of n.tasks) {
+    const overdue = task.due && task.due < ctx.t;
+    const done = !!task.doneDay;
+    rows += `<li>
+      <button type="button" class="haken ${done ? 'an' : ''}" data-a="notion-done" data-id="${esc(task.id)}" aria-pressed="${done}" aria-label="${esc(task.title)} ${done ? 'erledigt – antippen macht es rückgängig' : 'abhaken'}">${done ? '✓' : ''}</button>
+      <div class="schritt-text">${esc(task.title)}<small>${esc(task.area || 'ohne Bereich')}${task.due ? ` · <span class="${overdue ? 'ueberfaellig' : ''}">${overdue ? 'überfällig seit' : 'fällig'} ${esc(D.fmtDay(task.due.slice(0, 10), { day: 'numeric', month: 'numeric' }))}</span>` : ''}${task.prio === 'Hoch' ? ' · <b>Hoch</b>' : ''}</small></div>
+    </li>`;
   }
-  return `<div class="abschnitt"><h2>2027 in Punkten</h2></div>
-    <div class="karte"><div class="punkte" role="img" aria-label="${act.size} aktive Tage von 365">${h}</div>
-    <div class="legende"><span><span class="punkt aktiv"></span>etwas erledigt</span><span><span class="punkt"></span>vorbei</span><span><span class="punkt zukunft"></span>kommt noch</span></div></div>`;
+  const status = n.error ? `<p class="hinweis-fehler klein">${esc(n.error)}</p>` : '';
+  return `<div class="karte" style="margin-top:10px">
+    <div class="abschnitt" style="margin:0 0 4px"><h3>Notion-Aufgaben</h3><button type="button" class="link klein" data-a="notion-refresh">${n.loading ? 'lädt …' : `↻ ${esc(when)}`}</button></div>
+    ${status}${rows ? `<ul class="schritt-liste">${rows}</ul>` : `<p class="leise">${n.at ? 'Heute nichts fällig.' : 'Noch nicht geladen.'}</p>`}</div>`;
 }
 
 export function dashboard(ctx) {
@@ -221,14 +285,16 @@ export function dashboard(ctx) {
       <div class="heute-kopf"><h2>${showYesterday ? 'Gestern' : 'Heute'} <span class="leise" style="font-weight:400">· ${esc(dayLabel)}</span></h2>
         <div class="heute-links">
           <button type="button" class="link" data-a="toggle-yesterday">${showYesterday ? 'Zurück zu heute' : 'Gestern nachtragen'}</button>
-          ${showYesterday ? '' : `<button type="button" class="link" data-a="toggle-badday">${badDay ? 'Normaler Tag' : 'Schlechter Tag?'}</button>`}
+          ${showYesterday ? '' : `<button type="button" class="link" data-a="toggle-badday">${badDay ? 'Normaler Tag' : 'Wenig Energie?'}</button>`}
         </div></div>
       ${before ? '<p class="leise klein" style="margin-top:4px">Gewohnheiten zählen ab 1. Januar. Teilschritte, die du schon vorher erledigst, zählen als Vorbereitung mit.</p>' : ''}
       <div class="kacheln">${tiles(ctx, day)}</div>
-      ${showYesterday ? '' : nextStepCard(ctx) + dueChecksCard(ctx)}
+      ${showYesterday ? '' : nextStepCard(ctx)}
+      ${recurringCard(ctx, day)}
+      ${showYesterday ? '' : notionCard(ctx) + dueChecksCard(ctx)}
     </section>
     ${areasSection(ctx)}
-    ${dots(ctx)}`;
+    ${heatmap(ctx)}`;
 }
 
 // ---------- Fokus ----------
@@ -384,6 +450,29 @@ export function goalDialog(ctx, goalId) {
   body += `</ul><form class="formular" data-form="dlg-step-add" data-goal="${g.id}" style="margin-top:8px">
       <div style="display:flex;gap:8px"><input class="eingabe" name="text" required maxlength="200" placeholder="Neuer Teilschritt, mit Verb vorne" aria-label="Neuer Teilschritt">
       <button type="submit" class="knopf haupt">+</button></div></form>`;
+
+  // Wiederkehrende Aufgaben
+  const recs = M.recurringOfGoal(state, g.id);
+  const rs = S.recurringStats(state, g.id);
+  const rhythmOpts = (cur) => Object.entries(M.RHYTHMS).map(([k, v]) => `<option value="${k}" ${sel(cur, k)}>${esc(v)}</option>`).join('');
+  const wdOpts2 = (cur) => D.WEEKDAYS.map((w, i) => `<option value="${i + 1}" ${Number(cur) === i + 1 ? 'selected' : ''}>${w}</option>`).join('');
+  const firstOcc = (r) => { const o = M.occurrences(r, g.quarters)[0]; return o && o.opens > t ? ` · ab ${esc(D.fmtDay(o.opens, { day: 'numeric', month: 'numeric' }))}` : ''; };
+  body += `<hr class="trenner"><h3>Wiederkehrende Aufgaben</h3>
+    <p class="leise klein" style="margin:4px 0 6px">Erscheinen am jeweiligen Tag unter „Heute“ und bleiben bis zum nächsten Termin nachholbar. Hat das Ziel Quartale, laufen sie nur dort. Ziel: 80 % der Termine.${rs.count ? ` Bisher ${rs.done} von ${rs.need} nötigen.` : ''}</p>
+    <ul class="schritt-liste">${recs.map((r) => `<li class="schritt-edit">
+      <div class="se-zeile"><textarea class="eingabe se-text" rows="${Math.min(4, Math.max(2, Math.ceil(String(r.text || '').length / 30)))}" data-rec-f="text" data-id="${esc(r.id)}" aria-label="Text der Aufgabe" maxlength="200">${esc(r.text)}</textarea></div>
+      <div class="se-werkzeuge">
+        <select class="eingabe" data-rec-f="rhythm" data-id="${esc(r.id)}" aria-label="Rhythmus">${rhythmOpts(r.rhythm)}</select>
+        ${r.rhythm === 'woche' ? `<select class="eingabe" data-rec-f="weekday" data-id="${esc(r.id)}" aria-label="Wochentag">${wdOpts2(r.weekday)}</select>` : ''}
+        <span class="leise klein">${firstOcc(r)}</span>
+        <button type="button" class="icon-knopf" data-a="rec-del" data-id="${esc(r.id)}" aria-label="löschen">×</button>
+      </div></li>`).join('') || '<li class="leise">Keine wiederkehrenden Aufgaben.</li>'}</ul>
+    <form class="formular" data-form="rec-add" data-goal="${g.id}" style="margin-top:8px">
+      <input class="eingabe" name="text" required maxlength="200" placeholder="z. B. Erstell den Weekly Report" aria-label="Neue wiederkehrende Aufgabe">
+      <div style="display:flex;gap:8px">
+        <select class="eingabe" name="rhythm" aria-label="Rhythmus">${rhythmOpts('woche')}</select>
+        <select class="eingabe" name="weekday" aria-label="Wochentag (nur bei wöchentlich)">${wdOpts2(7)}</select>
+        <button type="submit" class="knopf haupt">+</button></div></form>`;
 
   // Checks
   if (freq) {
@@ -561,7 +650,14 @@ export function settingsDialog(ctx) {
         <button type="button" class="knopf" data-a="sync-now">Jetzt synchronisieren</button>
         ${account ? '<button type="button" class="knopf gefahr klein" data-a="logout">Abmelden</button>' : ''}`}
       </div></section>
-    <section class="karte"><h3>Daten</h3>
+    <section class="karte"><h3>Notion-Aufgaben</h3>
+      <p class="leise" style="margin:6px 0 8px">Zeigt deine heute fälligen und überfälligen Notion-Aufgaben unter „Heute“. Dafür braucht es die Notion-Brücke (ein kleines Google-Skript in deinem Konto). Hier die Adresse des Skripts eintragen, sie endet auf <code>/exec</code>.</p>
+      <label class="feld">Adresse der Notion-Brücke<input class="eingabe" data-notion-url value="${esc(set.notionUrl || '')}" placeholder="https://script.google.com/macros/s/…/exec" inputmode="url" autocomplete="off" spellcheck="false"></label>
+      ${ctx.notion && ctx.notion.error ? `<p class="hinweis-fehler klein" style="margin-top:6px">${esc(ctx.notion.error)}</p>` : ''}
+      ${testMode ? '<p class="leise klein" style="margin-top:6px">Im Testmodus ist Notion aus.</p>' : ''}
+    </section>
+    <section class="karte"><h3>Backup</h3>
+      ${backupDue(ctx) ? '<p class="hinweis-fehler klein" style="margin:6px 0">Dein letztes Backup ist über 30 Tage her. Sicher deine Daten als Datei, z. B. in iCloud oder OneDrive.</p>' : ''}
       <p class="leise" style="margin:6px 0 10px">Letztes Backup: ${set.lastExportAt ? esc(new Date(set.lastExportAt).toLocaleDateString('de-DE')) : 'noch keins'}. Beim Import wählst du: zusammenführen (Neueres gewinnt) oder Backup wiederherstellen (Stand aus der Datei gewinnt).</p>
       <div class="knopfreihe">
         <button type="button" class="knopf" data-a="export">Backup exportieren</button>

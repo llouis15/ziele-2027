@@ -252,3 +252,39 @@ p { margin: 0; }
 .se-werkzeuge { display: flex; gap: 6px; justify-content: flex-end; }
 .se-werkzeuge select { width: auto; }
 .dlg .toast { position: fixed; }
+
+/* Kopf: Sync-Knopf + Zahnrad */
+.kopf-knoepfe { display: flex; align-items: center; gap: 6px; }
+.zahnrad { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
+  border: 0; border-radius: 12px; background: var(--navy-2); color: var(--beige); cursor: pointer; }
+.zahnrad:focus-visible { outline: 2px solid var(--hellblau); outline-offset: 2px; }
+.zahnrad-punkt { position: absolute; top: 7px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: #F2A93B; box-shadow: 0 0 0 2px var(--navy-2); }
+
+/* Heatmap-Kalender */
+.heatmap { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 12px; }
+@media (min-width: 640px) { .heatmap { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 900px) { .heatmap { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.monat-name { font-size: 12px; font-weight: 600; margin-bottom: 4px; color: var(--navy); }
+.monat-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.monat-grid .wt { font-size: 9px; text-align: center; color: #7A7264; line-height: 1.2; }
+.tag { aspect-ratio: 1; min-width: 0; padding: 0; border: 0; border-radius: 3px; cursor: pointer; display: block; }
+.tag.s0 { background: #E2D9C7; }
+.tag.s1 { background: #D3E1FA; }
+.tag.s2 { background: #A9C4F5; }
+.tag.s3 { background: #6F93E6; }
+.tag.s4 { background: #2F5BD3; }
+.tag.s5 { background: #1B2A4A; }
+.tag.zukunft { background: transparent; box-shadow: inset 0 0 0 1px #D9CFBC; }
+.tag.heute { outline: 2px solid var(--blau); outline-offset: 1px; }
+.legende-heat { display: flex; align-items: center; gap: 4px; margin-top: 12px; font-size: 12px; color: var(--navy); }
+.legende-heat .tag { width: 14px; height: 14px; cursor: default; }
+.legende-heat span:first-child { margin-right: 2px; }
+.legende-heat span:last-child { margin-left: 2px; }
+.tag-liste { margin: 0; padding-left: 18px; line-height: 1.6; }
+
+/* Wiederkehrend / Notion */
+.schritt-liste li.entfallen .schritt-text { text-decoration: line-through; opacity: .55; }
+.schritt-text small { display: block; font-size: 12px; opacity: .75; margin-top: 2px; }
+.ueberfaellig { color: #B4441F; font-weight: 600; }
+.hinweis-fehler { color: #8A2E12; background: #F7E3D6; border-radius: 8px; padding: 6px 10px; }
+.link.klein { font-size: 13px; }
