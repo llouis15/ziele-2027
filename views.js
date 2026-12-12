@@ -189,9 +189,17 @@ function dueChecksCard(ctx) {
   return `<div class="karte" style="margin-top:10px"><h3 style="margin-bottom:4px">Checks</h3>${h}</div>`;
 }
 
+function stepItem(s) {
+  return `<li><button type="button" class="haken" data-a="step-toggle" data-id="${esc(s.id)}" aria-label="${esc(s.text)} abhaken"></button>
+    <span class="schritt-text">${esc(s.text)}${s.size === 'gross' ? ' <span class="tag">Arbeitsblock</span>' : s.size === 'klein' ? ' <span class="tag grau">klein</span>' : ''}</span>
+    <button type="button" class="icon-knopf" data-a="timer-step" data-id="${esc(s.id)}" aria-label="Timer für diesen Schritt">◷</button></li>`;
+}
+
+// Bereiche mit Zielen; ein Tipp auf ein Ziel klappt seine offenen Teilschritte auf
 function areasSection(ctx) {
   const { state, t } = ctx;
   const cache = {};
+  const open = new Set(ctx.openGoals || []);
   let h = `<div class="abschnitt"><h2>Bereiche</h2><button type="button" class="link" data-a="area-add">+ Bereich</button></div>`;
   for (const a of M.areas(state)) {
     const ap = S.areaProgress(state, a.id, t, cache);
@@ -203,11 +211,23 @@ function areasSection(ctx) {
     if (!gs.length) h += `<p class="leise">Noch keine Ziele. <button type="button" class="link" data-a="goal-add" data-area="${a.id}">Ziel hinzufügen</button></p>`;
     for (const g of gs) {
       const p = S.goalProgress(state, g, t, cache);
+      const steps = M.stepsOfGoal(state, g.id);
+      const isOpen = open.has(g.id);
       const tags = (g.placeholder ? '<span class="tag grau">Platzhalter</span>' : '') +
         (g.kind === 'meilenstein' && g.done ? '<span class="tag">erreicht</span>' : '');
-      h += `<button type="button" class="ziel-zeile" data-a="goal" data-id="${g.id}">
-        <div class="ziel-oben"><span class="ziel-titel">${esc(g.title)}${tags}</span><span class="ziel-pct">${p.pct == null ? '' : pct(p.pct)}</span></div>
-        <div class="ziel-info">${esc(p.text)}</div>${p.pct == null ? '' : bar(p.pct)}</button>`;
+      h += `<div class="ziel-block${isOpen ? ' offen' : ''}"><button type="button" class="ziel-zeile" data-a="goal-steps" data-id="${esc(g.id)}" aria-expanded="${isOpen}">
+        <div class="ziel-oben"><span class="ziel-titel"><span class="pfeil" aria-hidden="true">${isOpen ? '▾' : '▸'}</span> ${esc(g.title)}${tags}</span><span class="ziel-pct">${p.pct == null ? '' : pct(p.pct)}</span></div>
+        <div class="ziel-info">${esc(p.text)}${steps.length ? ` · ${steps.length} ${steps.length === 1 ? 'Schritt' : 'Schritte'} offen` : ''}</div>${p.pct == null ? '' : bar(p.pct)}</button>`;
+      if (isOpen) {
+        h += `<div class="ziel-schritte">
+          ${steps.length ? `<ul class="schritt-liste">${steps.map(stepItem).join('')}</ul>` : '<p class="leise klein">Keine offenen Teilschritte.</p>'}
+          <form class="formular schritt-neu" data-form="step-add"><input type="hidden" name="goal" value="${esc(g.id)}"><input type="hidden" name="size" value="mittel">
+            <div style="display:flex;gap:8px"><input class="eingabe" name="text" required maxlength="200" placeholder="Neuer Teilschritt" aria-label="Neuer Teilschritt für ${esc(g.title)}" style="flex:1;min-width:0">
+            <button type="submit" class="knopf">+</button></div></form>
+          <button type="button" class="link klein" data-a="goal" data-id="${esc(g.id)}">Ziel bearbeiten</button>
+        </div>`;
+      }
+      h += '</div>';
     }
     h += `</section>`;
   }
@@ -389,7 +409,6 @@ export function dashboard(ctx) {
       ${recurringCard(ctx, day)}
       ${showYesterday ? '' : notionCard(ctx) + dueChecksCard(ctx)}
     </section>
-    ${areasSection(ctx)}
     ${heatmap(ctx)}`;
 }
 
@@ -399,27 +418,13 @@ export function fokus(ctx) {
   const set = M.settings(state);
   const ts = ctx.timer;
   const step = ts.stepId ? M.allSteps(state).find((s) => s.id === ts.stepId && !s.deleted) : null;
-  const goalsList = M.goals(state);
-  let list = '';
-  for (const g of goalsList) {
-    const steps = M.stepsOfGoal(state, g.id);
-    if (!steps.length) continue;
-    list += `<div class="gruppe-titel">${esc(g.title)}</div><ul class="schritt-liste">`;
-    for (const s of steps) {
-      list += `<li><button type="button" class="haken" data-a="step-toggle" data-id="${s.id}" aria-label="${esc(s.text)} abhaken"></button>
-        <span class="schritt-text">${esc(s.text)}${s.size === 'gross' ? ' <span class="tag">Arbeitsblock</span>' : s.size === 'klein' ? ' <span class="tag grau">klein</span>' : ''}</span>
-        <button type="button" class="icon-knopf" data-a="timer-step" data-id="${s.id}" aria-label="Timer für diesen Schritt">◷</button></li>`;
-    }
-    list += '</ul>';
-  }
-  const opts = goalsList.map((g) => `<option value="${g.id}">${esc(g.title)}</option>`).join('');
   return `<section class="karte timer" aria-label="Pomodoro-Timer">
       <div class="modus" role="group" aria-label="Modus">
         <button type="button" class="${ts.mode === 'arbeit' ? 'an' : ''}" data-a="timer-mode" data-m="arbeit">Arbeit</button>
         <button type="button" class="${ts.mode === 'pause' ? 'an' : ''}" data-a="timer-mode" data-m="pause">Pause</button>
       </div>
       <div class="timer-zeit" id="timerZeit" aria-live="off">${fmtTimer(remaining(ts))}</div>
-      <div class="timer-schritt">${step ? `Woran: ${esc(step.text)}` : 'Kein Schritt gewählt – tipp in der Liste auf ◷'}</div>
+      <div class="timer-schritt">${step ? `Woran: ${esc(step.text)}` : 'Kein Schritt gewählt – tipp unten bei einem Ziel auf ◷'}</div>
       <div class="knopfreihe">
         ${ts.running
           ? '<button type="button" class="knopf haupt" data-a="timer-pause">Pause</button>'
@@ -432,19 +437,7 @@ export function fokus(ctx) {
       </div>
       <p class="leise klein" style="margin-top:12px">Während der Timer läuft, bleibt der Bildschirm an. Wird das iPhone gesperrt, kommt am Ende kein Ton – die Zeit stimmt aber, sobald du die App wieder öffnest.</p>
     </section>
-    <div class="abschnitt"><h2>Offene Teilschritte</h2></div>
-    <section class="karte">
-      ${list || '<p class="leise">Keine offenen Teilschritte.</p>'}
-      <hr class="trenner">
-      <form class="formular" data-form="step-add">
-        <label class="feld">Neuer Teilschritt<input name="text" required maxlength="200" placeholder="z. B. Fasse Kapitel 3 zusammen"></label>
-        <div class="zweispaltig">
-          <label class="feld">Ziel<select name="goal" required>${opts}</select></label>
-          <label class="feld">Größe<select name="size"><option value="klein">klein</option><option value="mittel" selected>mittel</option><option value="gross">Arbeitsblock</option></select></label>
-        </div>
-        <button type="submit" class="knopf haupt" ${goalsList.length ? '' : 'disabled'}>Hinzufügen</button>
-      </form>
-    </section>`;
+    ${areasSection(ctx)}`;
 }
 
 // ---------- Bingo ----------

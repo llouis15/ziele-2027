@@ -93,11 +93,16 @@ export const START = `${YEAR}-01-01`;
 export const PROBE_START = `${YEAR - 1}-12-01`;
 let probeOn = false;
 let probeT = null; // nur für Tests: festes "heute"
-export function setProbe(on, t = null) { probeOn = !!on; probeT = t; }
+let probeFrom = PROBE_START;
+// since: Tag, an dem der Probelauf gestartet wurde – ab dann wird gezählt (frühestens 1. Dezember)
+export function setProbe(on, t = null, since = null) {
+  probeOn = !!on; probeT = t;
+  probeFrom = typeof since === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(since) && since > PROBE_START && since < START && since <= (t || today()) ? since : PROBE_START;
+}
 // Wird bei jedem Aufruf neu bewertet, damit der Probelauf am 1. Januar sofort endet.
 export function probeActive() { return probeOn && (probeT || today()) < START; }
 
-export function yearStart() { return probeActive() ? PROBE_START : START; }
+export function yearStart() { return probeActive() ? probeFrom : START; }
 export function yearEnd() { return `${YEAR}-12-31`; }
 
 export function inYear(key) { return key >= yearStart() && key <= yearEnd(); }
@@ -118,7 +123,7 @@ export function yearWeeks() {
   const weeks = Array.from({ length: 52 }, (_, i) => `${YEAR}-W${pad(i + 1)}`);
   if (!probeActive()) return weeks;
   const probe = [];
-  for (let d = PROBE_START; d < START; d = addDays(d, 7)) probe.push(isoWeekKey(d));
+  for (let d = yearStart(); d < START; d = addDays(d, 7)) probe.push(isoWeekKey(d));
   const last = isoWeekKey(addDays(START, -1));
   if (!probe.includes(last)) probe.push(last);
   return [...probe, ...weeks];

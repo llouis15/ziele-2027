@@ -29,6 +29,7 @@ if (demo) saveJSON('state', state);
 let conflicts = loadJSON('conflicts2', []);
 let tab = loadJSON('tab', 'dashboard');
 let showYesterday = false;
+let openGoals = (() => { const v = loadJSON('fokusOffen', []); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; })(); // im Fokus aufgeklappte Ziele
 let bingoEdit = false;
 let dialog = null; // { kind, arg }
 let sync = { text: '…', kind: '' };
@@ -120,9 +121,10 @@ function renderSettingsSafely() {
 }
 
 function ctx() {
-  D.setProbe(!!M.settings(state).probelauf);
+  const set0 = M.settings(state);
+  D.setProbe(!!set0.probelauf, null, set0.probeSince);
   return {
-    state, t: D.today(), tab, sync, testMode, demo, conflicts, hasData: hasData(),
+    state, t: D.today(), tab, sync, testMode, demo, conflicts, hasData: hasData(), openGoals,
     showYesterday, badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
     account: account(), diag: diagnose(), notion: notionCtx(), brief: demo ? demoBrief() : notionEnabled() ? N.cached().brief : null,
   };
@@ -391,6 +393,13 @@ const actions = {
   'heat-day': (el) => openDialog('day', el.dataset.day),
   'probe-info': () => openDialog('probe'),
   'brief': () => openDialog('brief'),
+  'goal-steps': (el) => {
+    const id = el.dataset.id;
+    openGoals = openGoals.includes(id) ? openGoals.filter((x) => x !== id) : [...openGoals, id];
+    openGoals = openGoals.filter((x) => M.getGoal(state, x)); // gelöschte Ziele vergessen
+    saveJSON('fokusOffen', openGoals);
+    render();
+  },
   'demo-open': () => { location.href = './?demo'; },
   'demo-exit': () => { location.href = './'; },
   'probe-toggle': () => {
@@ -535,8 +544,11 @@ const forms = {
   'step-add': (f) => {
     const text = f.text.value.trim();
     if (!text) return;
-    commit(() => M.addStep(state, f.goal.value, text, f.size.value));
+    const goalId = f.goal.value;
+    commit(() => M.addStep(state, goalId, text, f.size.value));
     toast('Teilschritt angelegt');
+    const inp = [...document.querySelectorAll('[data-form="step-add"]')].find((x) => x.goal && x.goal.value === goalId);
+    if (inp) inp.text.focus();
   },
   'dlg-step-add': (f) => {
     const text = f.text.value.trim();
@@ -743,7 +755,7 @@ function initTimer() {
       const s = M.settings(state);
       T.reset(s.pomodoroWork, s.pomodoroPause, mode === 'arbeit' ? 'pause' : 'arbeit');
       toast(mode === 'arbeit' ? 'Arbeitszeit vorbei – Zeit für eine Pause' : 'Pause vorbei – weiter geht’s');
-      if (tab === 'fokus') render();
+      if (tab === 'fokus' && !document.activeElement.closest('form')) render();
     },
   });
 }

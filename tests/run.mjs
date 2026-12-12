@@ -309,6 +309,12 @@ ok(S.heatLevel(0) === 0 && S.heatLevel(1) === 1 && S.heatLevel(3) === 3 && S.hea
   ok(/Ja in 1 von 13 Monaten/.test(S.goalProgress(P, M.getGoal(P, mc.id), '2026-12-28').text), 'Monats-Check im Probelauf: von 13');
   ok(!/im Plan/.test(S.goalProgress(P, M.getGoal(P, km.id), '2026-12-12').text), 'kein Plan-Wert im Probelauf');
 
+  D.setProbe(true, '2026-12-12', '2026-12-12');
+  ok(D.yearStart() === '2026-12-12' && D.yearWeeks()[0] === '2026-W50', 'mit Startdatum zählt der Probelauf erst ab diesem Tag');
+  ok(S.activeRatio(P, '2026-12-12').total === 1, 'aktive Tage: 1 von 1 am Starttag');
+  ok(D.yearMonths()[0] === '2026-12', 'Dezember bleibt als Monat sichtbar');
+  D.setProbe(true, '2026-12-12', '2026-12-25');
+  ok(D.yearStart() === '2026-12-01', 'Startdatum in der Zukunft wird ignoriert');
   D.setProbe(true, '2027-01-01');
   ok(D.yearStart() === '2027-01-01' && !D.probeActive(), 'am 1. Januar endet der Probelauf von selbst');
   ok(!S.dayCounts(P).has('2026-12-12'), 'Dezember zählt danach nicht mehr');
@@ -317,6 +323,20 @@ ok(S.heatLevel(0) === 0 && S.heatLevel(1) === 1 && S.heatLevel(3) === 3 && S.hea
   ok(M.occurrences(r, [1])[0].opens === '2027-01-04', 'wiederkehrende Aufgabe läuft 2027 normal weiter');
   ok(M.occurrences(rv)[0].opens === '2027-01-01' && !M.sessionsForDay(P, '2026-12-14').length, 'ab Januar gilt wieder nur 2027');
   D.setProbe(false);
+}
+
+// ---- Fokus: aufklappbare Ziele ----
+{
+  const V = await import('../views.js');
+  const F = emptyState();
+  const a = M.addArea(F, 'Bereich');
+  const g = M.addGoal(F, { areaId: a.id, title: '<b>Ziel</b>', kind: 'meilenstein' }, '2026-12-12');
+  M.addStep(F, g.id, 'Schritt <i>eins</i>', 'klein');
+  const ctxF = { state: F, t: '2026-12-12', timer: { mode: 'arbeit', running: false, remainingMs: 0, stepId: null }, openGoals: [] };
+  const zu = V.fokus(ctxF);
+  ok(zu.includes('aria-expanded="false"') && !zu.includes('Schritt &lt;i&gt;eins'), 'Fokus: Ziel zu, Schritte verborgen');
+  const auf = V.fokus({ ...ctxF, openGoals: [g.id, 'geloescht'] });
+  ok(auf.includes('aria-expanded="true"') && auf.includes('Schritt &lt;i&gt;eins&lt;/i&gt;') && !auf.includes('<b>Ziel</b>'), 'Fokus: aufgeklappt, Texte escaped');
 }
 
 // ---- Morning Brief: Darstellung ----

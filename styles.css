@@ -304,3 +304,10 @@ p { margin: 0; }
 .brief-text hr { border: 0; border-top: 1px solid var(--linie); margin: 10px 0; }
 .brief-text a { color: var(--blau); }
 .hinweis.demo { background: #E7EEFC; border-color: var(--hellblau); }
+/* Fokus: aufklappbare Ziele */
+.ziel-block { border-top: 1px solid var(--linie); }
+.bereich-kopf + .ziel-block { border-top: 0; }
+.ziel-block .ziel-zeile { border-top: 0; }
+.pfeil { display: inline-block; width: 1em; color: var(--blau); }
+.ziel-schritte { padding: 0 0 12px 1.1em; }
+.ziel-schritte .schritt-neu { margin: 6px 0 8px; }
