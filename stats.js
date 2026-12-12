@@ -1,0 +1,169 @@
+// Kennzahlen: Fortschritt pro Ziel und gesamt, aktive Tage, Serie mit Joker, Training, Bingo.
+
+import { list } from './store.js';
+import {
+  today, inYear, yearDays, yearStart, yearEnd, daysElapsed, isoWeekKey, addDays, HABIT_TARGET_DAYS,
+} from './dates.js';
+import {
+  goals, stepsOfGoal, sessionsForDay, checkPeriods, getCheck, bingoCells, habitDone,
+} from './model.js';
+
+// Alle Tage 2027, an denen irgendetwas abgehakt wurde.
+export function activeDays(state) {
+  const days = new Set();
+  const add = (d) => { if (d && inYear(d)) days.add(d); };
+  for (const h of list(state, 'habitLog')) if (h.done) add(h.day);
+  for (const s of list(state, 'steps')) if (s.done) add(s.doneDay);
+  for (const l of list(state, 'trainingLog')) if (l.status === 'erledigt') add(l.id.split('|')[1]);
+  for (const x of list(state, 'trainingExtra')) if (x.done) add(x.day);
+  for (const c of list(state, 'checks')) add(c.answeredDay);
+  for (const g of list(state, 'goals')) if (g.done) add(g.doneDay);
+  return days;
+}
+
+// "12/14": aktive Tage / bisherige Tage 2027 (inkl. heute).
+export function activeRatio(state, t = today()) {
+  if (t < yearStart()) return { active: 0, total: 0 };
+  const total = Math.min(365, daysElapsed(t) + 1);
+  const end = t > yearEnd() ? yearEnd() : t;
+  let active = 0;
+  for (const d of activeDays(state)) if (d <= end) active++;
+  return { active, total };
+}
+
+// Serie mit Joker: pro Kalenderwoche (Mo–So) darf ein Tag fehlen, ohne dass die Serie reißt.
+// Ein noch offener heutiger Tag bricht die Serie nicht. Gezählt werden alle Tage der Serie.
+export function streak(state, t = today()) {
+  const active = activeDays(state);
+  if (t < yearStart()) return { current: 0, longest: 0 };
+  const end = t > yearEnd() ? yearEnd() : t;
+  let run = 0;
+  let longest = 0;
+  let jokerWeek = null;
+  let pendingJoker = 0; // Jokertage am Ende einer Serie zählen erst, wenn danach wieder ein aktiver Tag kommt
+  for (let d = yearStart(); d <= end; d = addDays(d, 1)) {
+    const wk = isoWeekKey(d);
+    if (active.has(d)) {
+      run += 1 + pendingJoker;
+      pendingJoker = 0;
+    } else if (d === end) {
+      // heute noch offen → Serie bleibt stehen
+    } else if (run > 0 && jokerWeek !== wk) {
+      jokerWeek = wk;
+      pendingJoker += 1;
+    } else {
+      run = 0;
+      pendingJoker = 0;
+    }
+    longest = Math.max(longest, run);
+  }
+  return { current: run, longest };
+}
+
+// ---------- Training ----------
+export function trainingStats(state, t = today()) {
+  let plannedYear = 0;
+  let plannedToDate = 0;
+  let doneToDate = 0;
+  let doneYear = 0;
+  for (const d of yearDays()) {
+    const ss = sessionsForDay(state, d);
+    plannedYear += ss.length;
+    const done = ss.filter((s) => s.done).length;
+    doneYear += done;
+    if (d <= t) {
+      plannedToDate += ss.length;
+      doneToDate += done;
+    }
+  }
+  return { plannedYear, plannedToDate, doneToDate, doneYear };
+}
+
+// ---------- Fortschritt pro Ziel (0–100) ----------
+export function goalProgress(state, g, t = today(), cache = {}) {
+  if (g.placeholder) return { pct: null, text: 'Platzhalter – wird beim Quartals-Check festgelegt' };
+  const steps = stepsOfGoal(state, g.id, { all: true });
+  const stepsDone = steps.filter((s) => s.done).length;
+  const stepShare = steps.length ? stepsDone / steps.length : 0;
+
+  switch (g.kind) {
+    case 'gewohnheit': {
+      let n = 0;
+      for (const h of list(state, 'habitLog')) if (h.goalId === g.id && h.done && inYear(h.day)) n++;
+      return { pct: Math.min(100, (n / HABIT_TARGET_DAYS) * 100), text: `${n} von ${HABIT_TARGET_DAYS} Tagen` };
+    }
+    case 'training': {
+      const ts = cache.training || (cache.training = trainingStats(state, t));
+      if (!ts.plannedYear) return { pct: 0, text: 'Noch kein Wochenplan angelegt' };
+      const need = Math.ceil(ts.plannedYear * 0.8);
+      const quote = ts.plannedToDate ? Math.round((ts.doneToDate / ts.plannedToDate) * 100) : 0;
+      return {
+        pct: Math.min(100, (ts.doneYear / need) * 100),
+        text: `${ts.doneYear} von ${need} nötigen Trainings · bisher ${ts.doneToDate}/${ts.plannedToDate} (${quote} %)`,
+      };
+    }
+    case 'monatscheck':
+    case 'wochencheck': {
+      const periods = checkPeriods(g);
+      const yes = periods.filter((p) => { const c = getCheck(state, g.id, p); return c && c.value === 'ja'; }).length;
+      const total = g.kind === 'monatscheck' ? 12 : 52;
+      const unit = g.kind === 'monatscheck' ? 'Monaten' : 'Wochen';
+      return { pct: (yes / total) * 100, text: `Ja in ${yes} von ${total} ${unit}` };
+    }
+    case 'regelwerk': {
+      const periods = checkPeriods(g);
+      const yes = periods.filter((p) => { const c = getCheck(state, g.id, p); return c && c.value === 'ja'; }).length;
+      const rulePart = g.done ? 1 : stepShare;
+      const checkPart = periods.length ? yes / periods.length : 0;
+      const text = g.done
+        ? `Teilschritte erledigt · Ja in ${yes} von ${periods.length} Monaten`
+        : `${stepsDone} von ${steps.length} Teilschritten, danach Monats-Check`;
+      return { pct: ((rulePart + checkPart) / 2) * 100, text };
+    }
+    default: { // meilenstein
+      if (g.done) return { pct: 100, text: 'Erreicht' };
+      const pct = steps.length ? Math.min(99, stepShare * 100) : 0;
+      return { pct, text: `${stepsDone} von ${steps.length} Teilschritten` };
+    }
+  }
+}
+
+export function overallProgress(state, t = today()) {
+  const cache = {};
+  const vals = goals(state)
+    .map((g) => goalProgress(state, g, t, cache).pct)
+    .filter((p) => p != null);
+  if (!vals.length) return 0;
+  return vals.reduce((a, b) => a + b, 0) / vals.length;
+}
+
+export function areaProgress(state, areaId, t = today(), cache = {}) {
+  const vals = goals(state)
+    .filter((g) => g.areaId === areaId)
+    .map((g) => goalProgress(state, g, t, cache).pct)
+    .filter((p) => p != null);
+  if (!vals.length) return null;
+  return vals.reduce((a, b) => a + b, 0) / vals.length;
+}
+
+export function stepsDoneCount(state) {
+  return list(state, 'steps').filter((s) => s.done).length;
+}
+
+// ---------- Bingo ----------
+export const BINGO_LINES = (() => {
+  const L = [];
+  for (let r = 0; r < 5; r++) L.push([0, 1, 2, 3, 4].map((c) => r * 5 + c));
+  for (let c = 0; c < 5; c++) L.push([0, 1, 2, 3, 4].map((r) => r * 5 + c));
+  L.push([0, 6, 12, 18, 24], [4, 8, 12, 16, 20]);
+  return L;
+})();
+
+export function bingoStatus(state) {
+  const cells = bingoCells(state);
+  const lines = BINGO_LINES.filter((line) => line.every((i) => cells[i].marked));
+  const marked = cells.filter((c) => c.marked && c.i !== 12).length;
+  return { cells, lines, marked, winCells: new Set(lines.flat()) };
+}
+
+export { habitDone };

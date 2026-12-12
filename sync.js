@@ -1,7 +1,7 @@
 // Abgleich mit einer JSON-Datei im versteckten App-Ordner von Google Drive (Scope drive.appdata).
 
 import { getToken, clearToken } from './auth.js';
-import { merge, sameData, SCHEMA, emptyState } from './store.js';
+import { merge, sameData, SCHEMA, emptyState, validateState } from './store.js';
 
 const FILE_NAME = 'ziele-2027.json';
 const API = 'https://www.googleapis.com/drive/v3';
@@ -80,6 +80,8 @@ export async function syncWithDrive(local, lastSyncAt) {
   if ((remote.schema || 0) > SCHEMA) {
     throw new NewerSchemaError('Auf einem anderen Gerät läuft eine neuere App-Version. Bitte neu laden.');
   }
+  const problem = validateState(remote);
+  if (problem) throw new Error(`Daten in Drive beschädigt: ${problem} – nichts überschrieben.`);
   const { state, conflicts } = merge(local, remote, lastSyncAt);
   if (!sameData(state, remote)) await updateFile(id, state);
   return { state, conflicts, created: false };

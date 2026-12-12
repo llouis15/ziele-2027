@@ -19,52 +19,25 @@
 </head>
 <body>
   <div class="statusleiste" aria-hidden="true"></div>
-  <header class="kopf">
-    <div class="kopf-zeile">
-      <div>
-        <div class="jahr">2027</div>
-        <div class="wort">DISZIPLIN</div>
-      </div>
-      <div class="pill" id="syncStatus" role="status">…</div>
-    </div>
-    <p class="kopf-hinweis">Prototyp: nur Anmeldung und Sync</p>
-  </header>
+  <header id="kopf" class="kopf"></header>
+  <main id="inhalt" class="inhalt"></main>
 
-  <main class="inhalt">
-    <section class="karte">
-      <h2>Google-Konto</h2>
-      <p id="kontoText" class="leise">Noch nicht verbunden.</p>
-      <div class="knopfreihe">
-        <button id="btnLogin" class="knopf haupt" type="button">Mit Google verbinden</button>
-        <button id="btnSync" class="knopf" type="button">Jetzt synchronisieren</button>
-        <button id="btnLogout" class="knopf leise-knopf" type="button">Abmelden</button>
-      </div>
-    </section>
+  <nav class="reiter" aria-label="Bereiche der App">
+    <button type="button" data-tab="dashboard"><span class="reiter-icon" aria-hidden="true">◉</span>Dashboard</button>
+    <button type="button" data-tab="fokus"><span class="reiter-icon" aria-hidden="true">◷</span>Fokus</button>
+    <button type="button" data-tab="bingo"><span class="reiter-icon" aria-hidden="true">▦</span>Bingo</button>
+    <button type="button" data-tab="roadmap"><span class="reiter-icon" aria-hidden="true">➝</span>Roadmap</button>
+  </nav>
 
-    <section class="karte">
-      <h2>Sync-Test</h2>
-      <p class="leise">Füg auf jedem Gerät einen Testeintrag hinzu. Nach dem Sync müssen auf beiden Geräten alle Einträge stehen. Gelöschte Einträge dürfen nicht zurückkommen.</p>
-      <div class="knopfreihe">
-        <button id="btnAdd" class="knopf haupt" type="button">Testeintrag hinzufügen</button>
-      </div>
-      <ul id="testListe" class="liste"></ul>
-    </section>
+  <dialog id="dlg" class="dlg" aria-labelledby="dlgTitel">
+    <div id="dlgInhalt"></div>
+  </dialog>
 
-    <section class="karte" id="konfliktKarte" hidden>
-      <h2>Konflikte</h2>
-      <p class="leise">Diese Einträge wurden auf zwei Geräten unterschiedlich geändert. Behalten wurde die neuere Version.</p>
-      <ul id="konfliktListe" class="liste"></ul>
-    </section>
-
-    <section class="karte">
-      <h2>Diagnose</h2>
-      <dl id="diagnose" class="diagnose"></dl>
-    </section>
-  </main>
-
-  <div id="updateBanner" class="banner" hidden>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="updateBanner" class="banner-update" hidden>
     <button id="btnReload" type="button">Neue Version – tippen zum Laden</button>
   </div>
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
 
   <script type="module" src="app.js"></script>
 </body>

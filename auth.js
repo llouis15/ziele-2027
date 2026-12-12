@@ -81,19 +81,27 @@ export function handleRedirect() {
     return { ok: false, error: 'state_mismatch', silent: false };
   }
   if (h.has('error')) {
+    // Stille Erneuerung ging nicht → keine automatischen Versuche mehr, bis du selbst „Anmelden“ tippst.
+    if (expected.silent) saveJSON('silentFailed', true);
     return { ok: false, error: h.get('error'), silent: !!expected.silent };
+  }
+  const granted = (h.get('scope') || '').split(' ');
+  if (!granted.includes(SCOPE)) {
+    return { ok: false, error: 'scope', silent: !!expected.silent };
   }
   const expiresIn = Number(h.get('expires_in') || 3600);
   saveJSON('token', { accessToken: h.get('access_token'), expiresAt: Date.now() + expiresIn * 1000 });
   removeKey('silentTriedAt');
+  removeKey('silentFailed');
   return { ok: true, silent: !!expected.silent };
 }
 
-// Darf die App jetzt automatisch (still) erneuern? Nur einmal alle 10 Minuten versuchen,
-// damit bei einem Fehler keine Endlosschleife entsteht.
+// Darf die App jetzt automatisch (still) erneuern? Höchstens alle 10 Minuten und nie wieder,
+// nachdem eine stille Erneuerung gescheitert ist – sonst entstünde eine Endlosschleife.
 export function maySilentRenew() {
   if (!hasClientId() || !navigator.onLine) return false;
   if (!account()) return false; // noch nie angemeldet → erst bewusst anmelden
+  if (loadJSON('silentFailed', false)) return false;
   const tried = loadJSON('silentTriedAt', 0);
   return Date.now() - tried > 10 * 60_000;
 }

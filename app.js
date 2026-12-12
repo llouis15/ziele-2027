@@ -1,193 +1,579 @@
-// Prototyp: Anmeldung + Sync mit Google Drive testen (PC und iPhone-Home-Bildschirm).
+// Ziele 2027 – Steuerung: Zustand, Ereignisse, Dialoge, Sync.
 
-import {
-  loadJSON, saveJSON, emptyState, upsert, remove, list, newId,
-} from './store.js';
+import { loadJSON, saveJSON, emptyState, merge, isTestMode, upsert, SCHEMA, validateState, restamp } from './store.js';
+import * as D from './dates.js';
+import * as M from './model.js';
+import * as S from './stats.js';
+import * as V from './views.js';
+import * as T from './timer.js';
 import {
   handleRedirect, startSignIn, getToken, tokenExpiresAt, hasClientId, maySilentRenew,
-  account, setAccountEmail, signOut, redirectUri,
+  account, setAccountEmail, signOut,
 } from './auth.js';
-import { syncWithDrive, fetchUserEmail, AuthError } from './sync.js';
+import { syncWithDrive, fetchUserEmail, AuthError, NewerSchemaError } from './sync.js';
 
+D.initClock();
+const testMode = isTestMode();
 const $ = (id) => document.getElementById(id);
 
 let state = loadJSON('state', null) || emptyState();
-let conflicts = loadJSON('conflicts', []);
+let conflicts = loadJSON('conflicts2', []);
+let tab = loadJSON('tab', 'dashboard');
+let showYesterday = false;
+let bingoEdit = false;
+let dialog = null; // { kind, arg }
+let sync = { text: '…', kind: '' };
 let syncing = false;
 let lastError = '';
 
-function isStandalone() {
-  return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// Testeinträge des Prototyps entfernen
+if (M.cleanupPrototype(state)) persist();
+try { localStorage.removeItem('ziele2027:conflicts'); } catch (e) { /* egal */ }
+
+function badDayKey() { return `badDay-${D.today()}`; }
+function isBadDay() { return loadJSON(badDayKey(), false); }
+
+function hasData() { return M.areas(state).length > 0; }
+
+function ctx() {
+  return {
+    state, t: D.today(), tab, sync, testMode, conflicts, hasData: hasData(),
+    showYesterday, badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
+    account: account(), diag: diagnose(),
+  };
 }
 
-function deviceName() {
-  const ua = navigator.userAgent;
-  const base = /iPhone|iPad/.test(ua) ? 'iPhone' : /Windows/.test(ua) ? 'PC' : 'Gerät';
-  return base + (isStandalone() ? ' (App)' : ' (Browser)');
-}
-
-function fmtTime(ms) {
-  if (!ms) return '–';
-  return new Date(ms).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
-}
-
-function persist() {
-  saveJSON('state', state);
-  saveJSON('dirty', true);
-}
-
-function setStatus(text, kind = '') {
-  const el = $('syncStatus');
-  el.textContent = text;
-  el.className = 'pill' + (kind ? ' ' + kind : '');
-}
-
-function render() {
-  const acc = account();
-  $('kontoText').textContent = acc ? `Verbunden mit ${acc.email}` : 'Noch nicht verbunden.';
-  $('btnLogin').hidden = !!getToken();
-  $('btnLogout').hidden = !acc;
-
-  const ul = $('testListe');
-  ul.replaceChildren();
-  const items = list(state, 'test').sort((a, b) => a.createdAt - b.createdAt);
-  if (!items.length) {
-    const li = document.createElement('li');
-    li.textContent = 'Noch keine Testeinträge.';
-    ul.append(li);
-  }
-  for (const it of items) {
-    const li = document.createElement('li');
-    const span = document.createElement('span');
-    span.textContent = it.text;
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.textContent = 'Löschen';
-    del.addEventListener('click', () => {
-      remove(state, 'test', it.id);
-      persist();
-      render();
-      scheduleSync();
-    });
-    li.append(span, del);
-    ul.append(li);
-  }
-
-  $('konfliktKarte').hidden = !conflicts.length;
-  const cl = $('konfliktListe');
-  cl.replaceChildren();
-  for (const c of conflicts.slice(-10)) {
-    const li = document.createElement('li');
-    li.textContent = `${c.collection}: behalten „${c.kept.text || c.id}“ (${c.side}), andere Version „${c.other.text || '(gelöscht)'}“`;
-    cl.append(li);
-  }
-
-  const diag = {
-    'Gerät': deviceName(),
-    'Home-Bildschirm-App': isStandalone() ? 'ja' : 'nein',
+function diagnose() {
+  return {
+    'Gerät': /iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Windows/.test(navigator.userAgent) ? 'PC' : 'anderes Gerät',
+    'Home-Bildschirm-App': (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone) ? 'ja' : 'nein',
     'Online': navigator.onLine ? 'ja' : 'nein',
-    'Client-ID': hasClientId() ? 'eingetragen' : 'fehlt noch',
-    'Rücksprung-Adresse': redirectUri(),
-    'Schlüssel gültig bis': getToken() ? fmtTime(tokenExpiresAt()) : 'kein gültiger Schlüssel',
-    'Letzter Sync': fmtTime(loadJSON('lastSyncAt', 0)),
+    'Schlüssel gültig bis': getToken() ? new Date(tokenExpiresAt()).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '–',
+    'Letzter Sync': loadJSON('lastSyncAt', 0) ? new Date(loadJSON('lastSyncAt', 0)).toLocaleString('de-DE') : '–',
     'Ungesendete Änderungen': loadJSON('dirty', false) ? 'ja' : 'nein',
+    'Datenversion': String(SCHEMA),
     'Letzter Fehler': lastError || '–',
   };
-  const dl = $('diagnose');
-  dl.replaceChildren();
-  for (const [k, v] of Object.entries(diag)) {
-    const dt = document.createElement('dt');
-    dt.textContent = k;
-    const dd = document.createElement('dd');
-    dd.textContent = v;
-    dl.append(dt, dd);
+}
+
+// ---------- Darstellung ----------
+function render() {
+  const c = ctx();
+  $('kopf').innerHTML = V.header(c);
+  const views = { dashboard: V.dashboard, fokus: V.fokus, bingo: V.bingo, roadmap: V.roadmap };
+  $('inhalt').innerHTML = (views[tab] || V.dashboard)(c);
+  document.querySelectorAll('.reiter button').forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('an', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+}
+
+function renderDialog() {
+  if (!dialog) return;
+  const c = ctx();
+  const { kind, arg } = dialog;
+  let html = '';
+  if (kind === 'goal') html = V.goalDialog(c, arg);
+  else if (kind === 'area') html = V.areaDialog(c, arg);
+  else if (kind === 'goal-new') html = V.newGoalDialog(c, arg);
+  else if (kind === 'session') {
+    const s = M.sessionsForDay(state, arg.day)[arg.i];
+    if (!s) { closeDialog(); return; }
+    html = V.sessionDialog(c, s);
+  } else if (kind === 'review') html = V.reviewDialog(c, arg);
+  else if (kind === 'settings') html = V.settingsDialog(c);
+  else if (kind === 'html') html = arg;
+  const box = $('dlgInhalt');
+  const scroll = $('dlg').scrollTop;
+  box.innerHTML = html;
+  $('dlg').scrollTop = scroll;
+}
+
+function openDialog(kind, arg) {
+  dialog = { kind, arg };
+  renderDialog();
+  const d = $('dlg');
+  if (!d.open) { d.showModal(); d.scrollTop = 0; }
+}
+
+function closeDialog() {
+  dialog = null;
+  const d = $('dlg');
+  if (d.open) d.close();
+}
+
+let toastTimer = null;
+function toast(text) {
+  const el = $('toast');
+  // Bei offenem Dialog liegt der Dialog ganz oben – dann die Meldung im Dialog zeigen.
+  const host = $('dlg').open ? $('dlg') : document.body;
+  if (el.parentElement !== host) host.append(el);
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
+}
+
+let changeSeq = 0; // zählt lokale Änderungen, damit ein laufender Sync sie nicht verschluckt
+function persist() {
+  changeSeq++;
+  const ok = saveJSON('state', state);
+  saveJSON('dirty', true);
+  if (!ok) toast('Speichern auf diesem Gerät fehlgeschlagen – Speicher voll? Bitte Backup exportieren.');
+}
+
+// Neu zeichnen, ohne dem Nutzer ein halb ausgefülltes Feld unter den Fingern wegzuziehen.
+let renderPending = false;
+function safeRender() {
+  const a = document.activeElement;
+  if (a && a.closest && a.closest('#inhalt') && a.matches('input, textarea, select')) {
+    renderPending = true;
+    return;
   }
+  render();
+}
+
+// Änderung durchführen, speichern, neu zeichnen, Sync anstoßen.
+function commit(fn, { redrawDialog = true } = {}) {
+  const r = fn();
+  persist();
+  render();
+  if (redrawDialog) renderDialog();
+  scheduleSync();
+  return r;
+}
+
+// ---------- Sync ----------
+function setSync(text, kind = '') {
+  sync = { text, kind };
+  const pill = document.querySelector('.pill');
+  if (pill) { pill.textContent = text; pill.className = `pill ${kind}`; pill.setAttribute('aria-label', `Sync-Status: ${text}. Antippen synchronisiert und öffnet die Einstellungen`); }
 }
 
 let syncTimer = null;
+let syncAgain = false;
 function scheduleSync(delay = 1500) {
+  if (testMode) return;
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => sync({ auto: true }), delay);
+  syncTimer = setTimeout(() => runSync(), delay);
 }
 
-async function sync({ auto = false } = {}) {
-  if (syncing) return;
-  if (!hasClientId()) { setStatus('Client-ID fehlt', 'warn'); render(); return; }
-  if (!navigator.onLine) { setStatus('Offline', 'warn'); render(); return; }
+function conflictLabel(c) {
+  const e = c.kept.deleted ? c.other : c.kept;
+  const name = e.title || e.text || e.name || e.label || e.focus || c.id;
+  return `${name} (${{ goals: 'Ziel', steps: 'Teilschritt', areas: 'Bereich', bingo: 'Bingo-Feld', checks: 'Check', habitLog: 'Gewohnheit' }[c.collection] || c.collection})`;
+}
+
+// Darf die App jetzt für eine stille Erneuerung kurz zu Google springen?
+// Nur beim Öffnen bzw. Zurückkehren – nie, während ein Dialog offen ist oder der Timer läuft.
+function mayRedirectNow() {
+  return !dialog && !T.timerState().running;
+}
+
+async function runSync({ allowRedirect = false } = {}) {
+  if (testMode) { setSync('Testmodus', 'warn'); return; }
+  if (syncing) { syncAgain = true; return; }
+  if (!hasClientId()) { setSync('Client-ID fehlt', 'warn'); return; }
+  if (!navigator.onLine) { setSync('Offline', 'warn'); return; }
   if (!getToken()) {
-    if (auto && maySilentRenew()) {
-      setStatus('Erneuere Anmeldung …');
-      startSignIn({ silent: true });
-      return;
-    }
-    setStatus(account() ? 'Anmeldung nötig' : 'Nicht verbunden', 'warn');
-    render();
+    if (allowRedirect && mayRedirectNow() && maySilentRenew()) { setSync('Anmeldung …'); startSignIn({ silent: true }); return; }
+    setSync(account() ? 'Anmeldung nötig' : 'Nicht verbunden', 'warn');
     return;
   }
   syncing = true;
-  setStatus('Synchronisiere …');
+  syncAgain = false;
+  setSync('Sync …');
+  const seqAtStart = changeSeq;
   try {
     if (!account()) {
       const email = await fetchUserEmail();
       if (email) setAccountEmail(email);
     }
-    const lastSyncAt = loadJSON('lastSyncAt', 0);
-    const res = await syncWithDrive(state, lastSyncAt);
-    state = res.state;
+    const before = JSON.stringify(state.collections);
+    const syncStart = Date.now();
+    const res = await syncWithDrive(state, loadJSON('lastSyncAt', 0));
+    // Was während des Syncs lokal geändert wurde, steckt nur in `state` – nochmals zusammenführen.
+    state = changeSeq === seqAtStart ? res.state : merge(state, res.state, Number.MAX_SAFE_INTEGER).state;
     if (res.conflicts.length) {
-      conflicts = conflicts.concat(res.conflicts.map((c) => ({ ...c, at: Date.now() })));
-      saveJSON('conflicts', conflicts);
+      conflicts = conflicts.concat(res.conflicts.map((c) => ({ ...c, label: conflictLabel(c), at: Date.now() }))).slice(-30);
+      saveJSON('conflicts2', conflicts);
     }
     saveJSON('state', state);
-    saveJSON('dirty', false);
-    saveJSON('lastSyncAt', Date.now());
+    const changedMeanwhile = changeSeq !== seqAtStart;
+    saveJSON('dirty', changedMeanwhile);
+    saveJSON('lastSyncAt', syncStart);
     lastError = '';
-    setStatus('Synchron · ' + new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), 'ok');
+    setSync(`Sync ✓ ${new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`, 'ok');
+    if (changedMeanwhile) syncAgain = true;
+    if (JSON.stringify(state.collections) !== before) {
+      safeRender();
+      // Offene Dialoge mit Eingaben nicht neu zeichnen (Getipptes ginge verloren).
+      if (dialog && ['session'].includes(dialog.kind)) renderDialog();
+    }
   } catch (e) {
     console.error(e);
-    lastError = e.message;
-    if (e instanceof AuthError) setStatus('Anmeldung nötig', 'warn');
-    else setStatus('Sync-Fehler', 'warn');
+    lastError = e instanceof TypeError ? 'Keine Verbindung zu Google' : e.message;
+    if (e instanceof AuthError) setSync('Anmeldung nötig', 'warn');
+    else if (e instanceof NewerSchemaError) setSync('Bitte neu laden', 'warn');
+    else setSync('Sync-Fehler', 'warn');
   } finally {
     syncing = false;
-    render();
+    if (dialog && dialog.kind === 'settings') renderDialog();
+    if (syncAgain) scheduleSync(500);
   }
 }
 
-function init() {
-  const r = handleRedirect();
-  if (r && !r.ok) {
-    lastError = r.silent
-      ? `Automatische Erneuerung nicht möglich (${r.error}). Bitte einmal „Mit Google verbinden“ tippen.`
-      : `Anmeldung abgebrochen (${r.error}).`;
+// ---------- Import / Export ----------
+async function exportData() {
+  const copy = JSON.parse(JSON.stringify(state));
+  if (testMode) copy.meta = { ...(copy.meta || {}), testExport: true };
+  const name = `ziele-2027-backup-${D.dayKey(new Date())}${testMode ? '-TEST' : ''}.json`;
+  const file = new File([JSON.stringify(copy, null, 1)], name, { type: 'application/json' });
+  let done = false;
+  // iPhone: über das Teilen-Menü (z. B. „In Dateien sichern“) – ein Download bleibt dort oft hängen.
+  if (/iPhone|iPad/.test(navigator.userAgent) && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Ziele 2027 Backup' }); done = true; } catch (e) {
+      if (e && e.name === 'AbortError') return; // abgebrochen
+    }
   }
+  if (!done) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+  commit(() => M.setSettings(state, { lastExportAt: Date.now() }));
+  toast('Backup-Datei erstellt');
+}
 
-  $('btnLogin').addEventListener('click', () => {
-    try { startSignIn({ silent: false }); } catch (e) { lastError = e.message; render(); }
+let pendingImport = null;
+async function readImport(file) {
+  try {
+    let data;
+    try { data = JSON.parse(await file.text()); } catch (e) { throw new Error('Die Datei ist kein gültiges JSON.'); }
+    const problem = validateState(data);
+    if (problem) throw new Error(problem);
+    if (!testMode && data.meta && data.meta.testExport) throw new Error('Das ist ein Backup aus dem Testmodus – es gehört nicht zu deinen echten Daten.');
+    pendingImport = data;
+    const count = (n) => Object.values(data.collections[n] || {}).filter((e) => !e.deleted).length;
+    openDialog('html', V.importDialog(count('areas'), count('goals'), count('steps'), count('bingo')));
+  } catch (e) {
+    toast(`Import nicht möglich: ${e.message}`);
+  }
+}
+
+// ---------- Ereignisse ----------
+const actions = {
+  'settings': () => { openDialog('settings'); runSync({ allowRedirect: false }); },
+  'dlg-close': () => closeDialog(),
+  'login': () => { try { startSignIn({ silent: false }); } catch (e) { toast(e.message); } },
+  'logout': () => { signOut(); setSync('Nicht verbunden', 'warn'); renderDialog(); },
+  'sync-now': () => runSync(),
+  'export': () => exportData(),
+  'import': () => { $('importFile').value = ''; $('importFile').click(); },
+  'import-confirm': (el) => {
+    if (!pendingImport) return;
+    // "merge": neuere Einträge gewinnen · "restore": der Stand aus der Datei gewinnt (holt auch Gelöschtes zurück)
+    const imp = el.dataset.mode === 'restore' ? restamp(pendingImport) : pendingImport;
+    pendingImport = null;
+    commit(() => { state = merge(state, imp, Number.MAX_SAFE_INTEGER).state; });
+    closeDialog();
+    toast(el.dataset.mode === 'restore' ? 'Backup wiederhergestellt' : 'Import abgeschlossen');
+  },
+  'conflict-restore': (el) => {
+    const c = conflicts[Number(el.dataset.i)];
+    if (!c) return;
+    commit(() => {
+      const { id, updatedAt, ...data } = c.other;
+      if (c.other.deleted) { state.collections[c.collection][c.id] = { ...c.other, updatedAt: Date.now() }; } else upsert(state, c.collection, c.id, data);
+    });
+    conflicts.splice(Number(el.dataset.i), 1);
+    saveJSON('conflicts2', conflicts);
+    renderDialog();
+    toast('Andere Version wiederhergestellt');
+  },
+  'conflict-clear': () => { conflicts = []; saveJSON('conflicts2', conflicts); render(); renderDialog(); },
+
+  'toggle-yesterday': () => { showYesterday = !showYesterday; render(); },
+  'toggle-badday': () => { saveJSON(badDayKey(), !isBadDay()); render(); },
+  'habit': (el) => commit(() => M.toggleHabit(state, el.dataset.id, el.dataset.day)),
+  'session': (el) => {
+    const s = M.sessionsForDay(state, el.dataset.day)[Number(el.dataset.i)];
+    if (s) commit(() => M.toggleSession(state, s));
+  },
+  'session-menu': (el) => openDialog('session', { day: el.dataset.day, i: Number(el.dataset.i) }),
+  'session-toggle-dlg': () => {
+    const s = M.sessionsForDay(state, dialog.arg.day)[dialog.arg.i];
+    if (s) commit(() => M.toggleSession(state, s));
+    closeDialog();
+  },
+  'session-cancel': () => {
+    const s = M.sessionsForDay(state, dialog.arg.day)[dialog.arg.i];
+    if (s) commit(() => M.cancelSession(state, s));
+    closeDialog();
+    toast('Training für diesen Tag gestrichen');
+  },
+
+  'step-done': (el) => stepDone(el.dataset.id),
+  'step-skip': (el) => { commit(() => M.skipStep(state, el.dataset.id)); toast('Übersprungen – morgen ist er wieder dran'); },
+  'step-timer': (el) => { T.setStep(el.dataset.id); tab = 'fokus'; saveJSON('tab', tab); render(); window.scrollTo(0, 0); },
+  'step-toggle': (el) => stepDone(el.dataset.id),
+  'timer-step': (el) => { T.setStep(el.dataset.id); render(); window.scrollTo({ top: 0, behavior: 'smooth' }); },
+  'check': (el) => {
+    const cur = M.getCheck(state, el.dataset.id, el.dataset.p);
+    const v = cur && cur.value === el.dataset.v ? null : el.dataset.v;
+    commit(() => M.setCheck(state, el.dataset.id, el.dataset.p, v));
+  },
+
+  'timer-start': () => { const s = M.settings(state); T.start(s.pomodoroWork, s.pomodoroPause); },
+  'timer-pause': () => T.pause(),
+  'timer-reset': () => { const s = M.settings(state); T.reset(s.pomodoroWork, s.pomodoroPause); },
+  'timer-mode': (el) => { const s = M.settings(state); T.reset(s.pomodoroWork, s.pomodoroPause, el.dataset.m); },
+
+  'bingo': (el) => {
+    const i = Number(el.dataset.i);
+    if (i === M.FREE_CELL) return;
+    if (bingoEdit) {
+      const c = M.bingoCells(state)[i];
+      openDialog('html', V.textDialog('Bingo-Feld', 'Kleiner Erfolg', c.text, 'bingo-text', `data-i="${i}"`));
+      return;
+    }
+    const n0 = S.bingoStatus(state).lines.length;
+    commit(() => M.toggleBingo(state, i));
+    if (S.bingoStatus(state).lines.length > n0) toast('Bingo!');
+  },
+  'bingo-edit': () => { bingoEdit = !bingoEdit; render(); },
+
+  'q-focus': (el) => {
+    const q = Number(el.dataset.q);
+    openDialog('html', V.textDialog(`Fokus-Satz Q${q}`, 'Worauf liegt der Fokus in diesem Quartal?', M.quarterInfo(state, q).focus, 'q-focus', `data-q="${q}"`));
+  },
+  'review': (el) => openDialog('review', Number(el.dataset.q)),
+
+  'goal': (el) => openDialog('goal', el.dataset.id),
+  'goal-add': (el) => openDialog('goal-new', el.dataset.area || (M.areas(state)[0] || {}).id),
+  'goal-done': (el) => {
+    const g = M.getGoal(state, el.dataset.id);
+    commit(() => M.setGoalDone(state, g.id, !g.done));
+    if (!g.done) toast('Ziel erreicht – stark!');
+  },
+  'goal-done-confirm': (el) => { commit(() => M.setGoalDone(state, el.dataset.id, true)); closeDialog(); toast('Ziel erreicht – stark!'); },
+  'goal-up': (el) => commit(() => M.moveGoal(state, el.dataset.id, -1)),
+  'goal-letgo': (el) => {
+    openDialog('html', V.confirmDialog('Ziel loslassen', 'Das Ziel zählt dann nicht mehr zum Fortschritt. Du kannst es im Bereich jederzeit zurückholen.', 'Loslassen', 'goal-letgo-yes', `data-id="${el.dataset.id}"`));
+  },
+  'goal-letgo-yes': (el) => { commit(() => M.updateGoal(state, el.dataset.id, { status: 'losgelassen' })); closeDialog(); },
+  'goal-revive': (el) => commit(() => M.updateGoal(state, el.dataset.id, { status: 'aktiv' })),
+  'goal-del': (el) => {
+    const g = M.getGoal(state, el.dataset.id);
+    openDialog('html', V.confirmDialog('Ziel löschen', `„${g.title}“ mit allen Teilschritten löschen? Das lässt sich nicht rückgängig machen. (Loslassen wäre die sanftere Variante.)`, 'Endgültig löschen', 'goal-del-yes', `data-id="${g.id}"`));
+  },
+  'goal-del-yes': (el) => { commit(() => M.deleteGoal(state, el.dataset.id)); closeDialog(); toast('Ziel gelöscht'); },
+
+  'dlg-step-toggle': (el) => stepDone(el.dataset.id, { inDialog: true }),
+  'dlg-step-up': (el) => commit(() => M.moveStep(state, el.dataset.id, -1)),
+  'dlg-step-del': (el) => commit(() => M.deleteStep(state, el.dataset.id)),
+  'plan-del': (el) => commit(() => M.endPlanEntry(state, el.dataset.id)),
+
+  'area-add': () => openDialog('area', null),
+  'area-edit': (el) => openDialog('area', el.dataset.id),
+  'area-up': (el) => commit(() => M.moveArea(state, el.dataset.id, -1)),
+  'area-del': (el) => {
+    const a = M.areas(state).find((x) => x.id === el.dataset.id);
+    openDialog('html', V.confirmDialog('Bereich löschen', `„${a.name}“ mit allen Zielen und Teilschritten löschen? Das lässt sich nicht rückgängig machen.`, 'Endgültig löschen', 'area-del-yes', `data-id="${a.id}"`));
+  },
+  'area-del-yes': (el) => { commit(() => M.deleteArea(state, el.dataset.id)); closeDialog(); },
+};
+
+function stepDone(id, { inDialog = false } = {}) {
+  const s = M.allSteps(state).find((x) => x.id === id);
+  if (!s) return;
+  const finished = commit(() => M.setStepDone(state, id, !s.done), { redrawDialog: inDialog });
+  if (!s.done && !inDialog) toast('Erledigt');
+  if (finished) {
+    openDialog('html', V.confirmDialog('Alle Teilschritte erledigt', `Ist das Ziel „${finished.title}“ damit erreicht?`, 'Ja, erreicht', 'goal-done-confirm', `data-id="${finished.id}"`, 'Noch nicht'));
+  }
+}
+
+const forms = {
+  'step-add': (f) => {
+    const text = f.text.value.trim();
+    if (!text) return;
+    commit(() => M.addStep(state, f.goal.value, text, f.size.value));
+    toast('Teilschritt angelegt');
+  },
+  'dlg-step-add': (f) => {
+    const text = f.text.value.trim();
+    if (!text) return;
+    commit(() => M.addStep(state, f.dataset.goal, text, 'mittel'));
+    const inp = document.querySelector('[data-form="dlg-step-add"] input[name="text"]');
+    if (inp) inp.focus();
+  },
+  'plan-add': (f) => {
+    const label = f.label.value.trim();
+    if (!label) return;
+    commit(() => M.addPlanEntry(state, Number(f.weekday.value), label));
+  },
+  'extra-add': (f) => {
+    const label = f.label.value.trim();
+    if (!label) return;
+    if (!D.inYear(f.day.value) || f.day.value < D.addDays(D.today(), -1)) { toast('Bitte ein Datum ab gestern in 2027 wählen'); return; }
+    commit(() => M.addExtraSession(state, f.day.value, label));
+    toast('Training eingetragen');
+  },
+  'session-move': (f) => {
+    const to = f.day.value;
+    if (!D.inYear(to) || to < D.addDays(D.today(), -1)) { toast('Bitte ein Datum ab gestern in 2027 wählen'); return; }
+    const s = M.sessionsForDay(state, dialog.arg.day)[dialog.arg.i];
+    if (s) commit(() => M.moveSession(state, s, to));
+    closeDialog();
+    toast(`Verschoben auf ${D.fmtDay(to)}`);
+  },
+  'area-save': (f) => {
+    const name = f.name.value.trim();
+    if (!name) return;
+    if (f.dataset.id) commit(() => M.updateArea(state, f.dataset.id, { name }));
+    else commit(() => M.addArea(state, name));
+    closeDialog();
+  },
+  'goal-new': (f) => {
+    const title = f.title.value.trim();
+    if (!title) return;
+    const g = commit(() => M.addGoal(state, {
+      title, areaId: f.areaId.value, kind: f.kind.value,
+      question: f.question.value.trim(), habitLabel: f.habitLabel.value.trim(),
+    }));
+    openDialog('goal', g.id);
+  },
+  'bingo-text': (f) => { commit(() => M.setBingoText(state, Number(f.dataset.i), f.text.value.trim())); closeDialog(); },
+  'q-focus': (f) => { commit(() => M.setQuarterFocus(state, Number(f.dataset.q), f.text.value.trim())); closeDialog(); },
+  'review': (f) => {
+    const q = Number(f.dataset.q);
+    const fd = new FormData(f);
+    const decisions = {};
+    commit(() => {
+      for (const g of M.goals(state)) {
+        const d = fd.get(`d-${g.id}`);
+        if (!d) continue;
+        const entry = { decision: d };
+        const nt = String(fd.get(`t-${g.id}`) || '').trim();
+        if (d === 'kleiner' && nt && nt !== g.title) entry.newTitle = nt;
+        const fix = String(fd.get(`fix-${g.id}`) || '').trim();
+        if (g.placeholder && fix) M.updateGoal(state, g.id, { title: fix, placeholder: false });
+        if (g.timeframeOpen) {
+          const qs = fd.getAll(`q-${g.id}`).map(Number);
+          if (qs.length) M.updateGoal(state, g.id, { quarters: qs, timeframeOpen: false });
+        }
+        decisions[g.id] = entry;
+      }
+      const books = String(fd.get('books') || '').trim();
+      if (books) M.addGoal(state, { title: books, areaId: fd.get('booksArea'), kind: 'meilenstein', measure: 'Bücherziel aus dem Quartals-Check' });
+      M.saveReview(state, q, decisions);
+    });
+    closeDialog();
+    toast(`Quartals-Check Q${q} abgeschlossen`);
+  },
+};
+
+function onFieldChange(el) {
+  const id = el.dataset.id;
+  if (el.dataset.goalF) {
+    const f = el.dataset.goalF;
+    let v = el.type === 'checkbox' ? el.checked : el.value.trim();
+    if (f === 'title' && !v) return;
+    commit(() => M.updateGoal(state, id, { [f]: v }), { redrawDialog: f === 'kind' });
+  } else if (el.dataset.goalQ) {
+    const qs = [...document.querySelectorAll(`[data-goal-q][data-id="${id}"]`)].filter((x) => x.checked).map((x) => Number(x.dataset.goalQ));
+    commit(() => M.updateGoal(state, id, { quarters: qs }), { redrawDialog: false });
+  } else if (el.dataset.stepF) {
+    const v = el.value.trim();
+    if (!v) return;
+    commit(() => M.updateStep(state, id, { [el.dataset.stepF]: v }), { redrawDialog: false });
+  } else if (el.dataset.planF) {
+    const p = M.trainingPlan(state).find((x) => x.id === id);
+    if (!p) return;
+    const wd = el.dataset.planF === 'weekday' ? Number(el.value) : p.weekday;
+    const label = el.dataset.planF === 'label' ? el.value.trim() : p.label;
+    if (!label) return;
+    commit(() => M.updatePlanEntry(state, id, wd, label));
+  } else if (el.dataset.f) {
+    const n = Math.round(Number(el.value));
+    const max = el.dataset.f === 'pomodoroWork' ? 180 : 60;
+    if (!Number.isFinite(n) || n < 1 || n > max) { toast(`Bitte 1 bis ${max} Minuten`); render(); return; }
+    commit(() => M.setSettings(state, { [el.dataset.f]: n }));
+    const ts = T.timerState();
+    if (!ts.running) { const s = M.settings(state); T.reset(s.pomodoroWork, s.pomodoroPause); }
+  }
+}
+
+function bindEvents() {
+  document.addEventListener('click', (e) => {
+    const tabBtn = e.target.closest('[data-tab]');
+    if (tabBtn) {
+      tab = tabBtn.dataset.tab;
+      saveJSON('tab', tab);
+      showYesterday = false;
+      render();
+      window.scrollTo(0, 0);
+      return;
+    }
+    const el = e.target.closest('[data-a]');
+    if (!el) return;
+    const fn = actions[el.dataset.a];
+    if (fn) { e.preventDefault(); fn(el); }
   });
-  $('btnSync').addEventListener('click', () => sync({ auto: false }));
-  $('btnLogout').addEventListener('click', () => {
-    signOut();
-    setStatus('Nicht verbunden', 'warn');
-    render();
+  document.addEventListener('submit', (e) => {
+    const f = e.target.closest('[data-form]');
+    if (!f) return;
+    e.preventDefault();
+    const fn = forms[f.dataset.form];
+    if (fn) fn(f);
   });
-  $('btnAdd').addEventListener('click', () => {
-    const time = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    upsert(state, 'test', newId(), { text: `${deviceName()} · ${time}`, createdAt: Date.now() });
-    persist();
-    render();
-    scheduleSync();
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.matches('[data-goal-f],[data-goal-q],[data-step-f],[data-plan-f],[data-f]')) onFieldChange(el);
   });
+  $('dlg').addEventListener('close', () => { dialog = null; });
+  $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) closeDialog(); }); // Klick auf den Hintergrund
+  $('importFile').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) readImport(f); });
 
   window.addEventListener('online', () => scheduleSync(300));
-  window.addEventListener('offline', () => { setStatus('Offline', 'warn'); render(); });
+  window.addEventListener('offline', () => setSync('Offline', 'warn'));
+  let lastDay = D.today();
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') scheduleSync(300);
+    if (document.visibilityState !== 'visible') return;
+    if (D.today() !== lastDay) { lastDay = D.today(); showYesterday = false; safeRender(); }
+    // Zurück in der App = "Öffnen": hier darf eine abgelaufene Anmeldung still erneuert werden.
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => runSync({ allowRedirect: true }), 300);
   });
+  // Aufgeschobenes Neuzeichnen nachholen, sobald das Eingabefeld verlassen wird.
+  document.addEventListener('focusout', () => {
+    setTimeout(() => { if (renderPending) { renderPending = false; safeRender(); } }, 50);
+  });
+  // Tageswechsel um 3 Uhr auch bei offener App mitbekommen
+  setInterval(() => { if (D.today() !== lastDay) { lastDay = D.today(); safeRender(); } }, 60_000);
+}
 
-  render();
-  sync({ auto: true });
-  registerServiceWorker();
+function initTimer() {
+  T.init({
+    change: () => {
+      const el = $('timerZeit');
+      const ts = T.timerState();
+      if (el) el.textContent = T.fmt(T.remaining(ts));
+      const running = !!document.querySelector('[data-a="timer-pause"]');
+      if (tab === 'fokus' && running !== ts.running && !document.activeElement.closest('form')) render();
+    },
+    finish: (mode) => {
+      const s = M.settings(state);
+      T.reset(s.pomodoroWork, s.pomodoroPause, mode === 'arbeit' ? 'pause' : 'arbeit');
+      toast(mode === 'arbeit' ? 'Arbeitszeit vorbei – Zeit für eine Pause' : 'Pause vorbei – weiter geht’s');
+      if (tab === 'fokus') render();
+    },
+  });
 }
 
 function registerServiceWorker() {
@@ -195,10 +581,26 @@ function registerServiceWorker() {
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController) return; // erster Start, kein Update
-    $('updateBanner').hidden = false;
+    if (hadController) $('updateBanner').hidden = false;
   });
   $('btnReload').addEventListener('click', () => location.reload());
+}
+
+function init() {
+  const r = handleRedirect();
+  if (r && !r.ok) {
+    lastError = r.error === 'scope'
+      ? 'Google hat keinen Drive-Zugriff erlaubt. Bitte neu anmelden und das Häkchen für den App-Ordner setzen.'
+      : r.silent ? `Automatische Anmeldung nicht möglich (${r.error}). Bitte einmal „Mit Google verbinden“ tippen.` : `Anmeldung abgebrochen (${r.error})`;
+  }
+  bindEvents();
+  initTimer();
+  render();
+  if (testMode) setSync('Testmodus', 'warn');
+  else runSync({ allowRedirect: true });
+  if (r && r.error === 'scope') toast('Drive-Zugriff fehlt – bitte neu anmelden und das Häkchen setzen');
+  else if (r && !r.ok && !r.silent) toast('Anmeldung abgebrochen');
+  registerServiceWorker();
 }
 
 init();

@@ -123,6 +123,57 @@ export function merge(local, remote, lastSyncAt = 0) {
   return { state: out, conflicts };
 }
 
+// Prüft einen Stand (aus Import oder Drive), bevor er übernommen wird.
+// Gibt null zurück, wenn alles passt, sonst eine Fehlermeldung.
+const KNOWN = new Set([
+  'areas', 'goals', 'steps', 'habitLog', 'trainingPlan', 'trainingLog', 'trainingExtra', 'checks',
+  'bingo', 'quarters', 'reviews', 'reviewItems', 'settings', 'test',
+]);
+const ID_RE = /^[A-Za-z0-9_.:|-]{1,120}$/;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function validateState(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return 'Das ist keine Datei von Ziele 2027.';
+  if (typeof data.schema !== 'number') return 'Datenversion fehlt.';
+  if ((data.schema || 0) > SCHEMA) return 'Die Daten stammen aus einer neueren App-Version. Bitte App neu laden.';
+  const cols = data.collections;
+  if (!cols || typeof cols !== 'object' || Array.isArray(cols)) return 'Die Datei enthält keine Daten.';
+  for (const name of Object.keys(cols)) {
+    if (!KNOWN.has(name)) return `Unbekannter Bereich „${name.slice(0, 30)}“.`;
+    const coll = cols[name];
+    if (!coll || typeof coll !== 'object' || Array.isArray(coll)) return `Bereich ${name} ist beschädigt.`;
+    for (const [id, e] of Object.entries(coll)) {
+      if (!ID_RE.test(id) || !e || typeof e !== 'object' || e.id !== id) return `Eintrag in ${name} ist beschädigt.`;
+      if (typeof e.updatedAt !== 'number' || !Number.isFinite(e.updatedAt)) return `Eintrag in ${name} hat keinen Zeitstempel.`;
+      if (e.deleted) continue;
+      for (const k of ['goalId', 'areaId']) if (e[k] != null && !ID_RE.test(String(e[k]))) return `Verweis in ${name} ist beschädigt.`;
+      for (const k of ['day', 'doneDay', 'validFrom', 'validTo', 'answeredDay', 'skippedDay', 'movedFrom', 'markedDay']) {
+        if (e[k] != null && !DAY_RE.test(String(e[k]))) return `Datum in ${name} ist beschädigt.`;
+      }
+      for (const k of ['title', 'text', 'name', 'label', 'focus', 'measure', 'question', 'habitLabel', 'note']) {
+        if (e[k] != null && typeof e[k] !== 'string') return `Text in ${name} ist beschädigt.`;
+      }
+      if (e.quarters != null && (!Array.isArray(e.quarters) || !e.quarters.every((q) => [1, 2, 3, 4].includes(q)))) return 'Quartalsangabe ist beschädigt.';
+      if (name === 'trainingPlan' && !(Number.isInteger(e.weekday) && e.weekday >= 1 && e.weekday <= 7)) return 'Trainingsplan ist beschädigt.';
+      if (name === 'settings') {
+        for (const k of ['pomodoroWork', 'pomodoroPause', 'lastExportAt']) {
+          if (e[k] != null && (typeof e[k] !== 'number' || !Number.isFinite(e[k]) || e[k] < 0)) return 'Einstellungen sind beschädigt.';
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// Alle Einträge neu stempeln (für "Backup wiederherstellen": der Stand aus der Datei gewinnt).
+export function restamp(data) {
+  const copy = JSON.parse(JSON.stringify(data));
+  for (const coll of Object.values(copy.collections)) {
+    for (const e of Object.values(coll)) e.updatedAt = now();
+  }
+  return copy;
+}
+
 export function sameData(x, y) {
   return JSON.stringify(x.collections) === JSON.stringify(y.collections);
 }
