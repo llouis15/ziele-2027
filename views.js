@@ -74,7 +74,10 @@ export function header(ctx) {
 function banners(ctx) {
   const { state, t, testMode, conflicts, hasData } = ctx;
   let h = '';
-  if (testMode) {
+  if (ctx.demo) {
+    h += `<div class="hinweis demo"><b>Demo mit Beispieldaten</b> · Die Person und alle Ziele sind erfunden. Heute ist hier der ${esc(D.fmtDay(t, { day: 'numeric', month: 'long', year: 'numeric' }))}. Änderungen verschwinden beim Neuladen.
+      <div class="knopfreihe"><button type="button" class="knopf klein" data-a="demo-exit">Demo beenden</button></div></div>`;
+  } else if (testMode) {
     h += `<div class="hinweis warn"><b>Testmodus</b> · simuliertes Datum ${esc(D.fmtDay(t, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}. Getrennter Speicher, kein Sync mit Drive.</div>`;
   }
   const q = M.dueReview(state, t);
@@ -325,23 +328,21 @@ export function briefBody(blocks) {
   close();
   return h;
 }
-function briefCard(ctx) {
-  const n = ctx.notion;
-  if (!n || !n.enabled || !n.brief || !n.brief.blocks.length) {
-    return n && n.enabled && n.briefError ? `<p class="hinweis-fehler klein">Morning Brief: ${esc(n.briefError)}</p>` : '';
-  }
-  const ed = new Date(n.brief.edited);
-  if (isNaN(ed)) return '';
-  const day = D.dayKey(new Date(ed.getTime() - D.DAY_START_HOUR * 3600_000));
-  const age = D.diffDays(day, ctx.t);
-  if (age < 0 || age > 1) return ''; // nur heute und gestern
-  const time = ed.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-  const open = ctx.briefOpen;
-  return `<section class="karte brief" aria-label="Morning Brief">
-    <div class="brief-kopf"><h2>Morning Brief <span class="leise" style="font-weight:400">· ${age === 0 ? `heute ${esc(time)}` : 'von gestern'}</span></h2>
-      <button type="button" class="link" data-a="brief-toggle" aria-expanded="${open}">${open ? 'einklappen' : 'aufklappen'}</button></div>
-    ${open ? `<div class="brief-text">${briefBody(n.brief.blocks)}</div>` : ''}
-  </section>`;
+// Brief von heute (ab 3 Uhr) oder gestern; sonst null
+export function briefInfo(ctx) {
+  const b = ctx.brief;
+  if (!b || !b.blocks || !b.blocks.length) return null;
+  const ed = new Date(b.edited);
+  if (isNaN(ed)) return null;
+  const age = D.diffDays(D.dayKey(new Date(ed.getTime() - D.DAY_START_HOUR * 3600_000)), ctx.t);
+  if (age < 0 || age > 1) return null;
+  return { age, time: ed.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), blocks: b.blocks };
+}
+export function briefDialog(ctx) {
+  const info = briefInfo(ctx);
+  if (!info) return dlgFrame('Morning Brief', '<p>Heute gibt es noch keinen Morning Brief.</p>');
+  return dlgFrame('Morning Brief', `<p class="leise klein" style="margin-bottom:6px">${info.age === 0 ? `Heute, ${esc(info.time)} Uhr` : 'Von gestern – der heutige ist noch nicht da'}</p>
+    <div class="brief-text">${briefBody(info.blocks)}</div>`);
 }
 
 function notionCard(ctx) {
@@ -357,7 +358,8 @@ function notionCard(ctx) {
       <div class="schritt-text">${esc(task.title)}<small>${esc(task.area || 'ohne Bereich')}${task.due ? ` · <span class="${overdue ? 'ueberfaellig' : ''}">${overdue ? 'überfällig seit' : 'fällig'} ${esc(D.fmtDay(task.due.slice(0, 10), { day: 'numeric', month: 'numeric' }))}</span>` : ''}${task.prio === 'Hoch' ? ' · <b>Hoch</b>' : ''}</small></div>
     </li>`;
   }
-  const status = n.error ? `<p class="hinweis-fehler klein">${esc(n.error)}</p>` : '';
+  const status = (n.error ? `<p class="hinweis-fehler klein">${esc(n.error)}</p>` : '')
+    + (n.briefError ? `<p class="hinweis-fehler klein">Morning Brief: ${esc(n.briefError)}</p>` : '');
   return `<div class="karte" style="margin-top:10px">
     <div class="abschnitt" style="margin:0 0 4px"><h3>Notion-Aufgaben</h3><button type="button" class="link klein" data-a="notion-refresh">${n.loading ? 'lädt …' : `↻ ${esc(when)}`}</button></div>
     ${status}${rows ? `<ul class="schritt-liste">${rows}</ul>` : `<p class="leise">${n.at ? 'Heute nichts fällig.' : 'Noch nicht geladen.'}</p>`}</div>`;
@@ -370,10 +372,12 @@ export function dashboard(ctx) {
   const dayLabel = D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' });
   const before = t < D.yearStart();
   const probe = D.probeActive();
+  const brief = briefInfo(ctx);
   return `${banners(ctx)}
-    ${showYesterday ? '' : briefCard(ctx)}
     <section aria-label="Heute">
-      <div class="heute-kopf"><h2>${showYesterday ? 'Gestern' : 'Heute'} <span class="leise" style="font-weight:400">· ${esc(dayLabel)}</span></h2>
+      <div class="heute-kopf"><h2>${showYesterday ? 'Gestern' : 'Heute'} ${!showYesterday && brief
+        ? `<button type="button" class="datum-knopf" data-a="brief" aria-haspopup="dialog" aria-label="${esc(dayLabel)} – Morning Brief öffnen">· ${esc(dayLabel)} <span class="brief-punkt" aria-hidden="true">☀</span></button>`
+        : `<span class="leise" style="font-weight:400">· ${esc(dayLabel)}</span>`}</h2>
         <div class="heute-links">
           <button type="button" class="link" data-a="toggle-yesterday">${showYesterday ? 'Zurück zu heute' : 'Gestern nachtragen'}</button>
           ${showYesterday ? '' : `<button type="button" class="link" data-a="toggle-badday">${badDay ? 'Normaler Tag' : 'Wenig Energie?'}</button>`}
@@ -750,6 +754,11 @@ export function reviewDialog(ctx, q) {
 export function settingsDialog(ctx) {
   const { sync, account, conflicts, testMode, diag } = ctx;
   const set = M.settings(ctx.state);
+  if (ctx.demo) {
+    return dlgFrame('Einstellungen', `<section class="karte"><h3>Demo</h3>
+      <p class="leise" style="margin:6px 0 10px">In der Demo sind Konto, Sync, Notion und Backup ausgeschaltet. Deine echten Daten werden hier nicht geladen.</p>
+      <button type="button" class="knopf haupt" data-a="demo-exit">Demo beenden</button></section>`);
+  }
   return dlgFrame('Einstellungen', `
     <section class="karte"><h3>Google-Konto und Sync</h3>
       <p class="leise" style="margin:6px 0 10px">${account ? `Verbunden mit ${esc(account.email)}` : 'Noch nicht verbunden.'} · Status: ${esc(sync.text)}</p>
@@ -762,6 +771,9 @@ export function settingsDialog(ctx) {
     ${ctx.t < D.START ? `<section class="karte"><h3>Probelauf im Dezember</h3>
       <p class="leise klein" style="margin:4px 0 8px">${D.probeActive() ? 'Läuft: Alles zählt schon ab 1. Dezember mit und startet am 1. Januar neu bei null.' : 'Die App schon vor dem 1. Januar richtig benutzen. Ab 1. Januar zählt dann nur noch 2027.'}</p>
       <button type="button" class="knopf" data-a="probe-info">${D.probeActive() ? 'Probelauf ansehen oder beenden' : 'Probelauf starten'}</button></section>` : ''}
+    ${testMode ? '' : `<section class="karte"><h3>Demo zum Vorzeigen</h3>
+      <p class="leise klein" style="margin:4px 0 8px">Öffnet die App mit einer erfundenen Person und Beispieldaten bis Mitte Juni. Deine Ziele und Daten sind dort nicht sichtbar.</p>
+      <button type="button" class="knopf" data-a="demo-open">Demo öffnen</button></section>`}
     <section class="karte"><h3>Notion-Aufgaben</h3>
       <p class="leise" style="margin:6px 0 8px">Zeigt deine heute fälligen und überfälligen Notion-Aufgaben unter „Heute“. Dafür braucht es die Notion-Brücke (ein kleines Google-Skript in deinem Konto). Hier die Adresse des Skripts eintragen, sie endet auf <code>/exec</code>.</p>
       <label class="feld">Adresse der Notion-Brücke<input class="eingabe" data-notion-url value="${esc(set.notionUrl || '')}" placeholder="https://script.google.com/macros/s/…/exec" inputmode="url" autocomplete="off" spellcheck="false"></label>

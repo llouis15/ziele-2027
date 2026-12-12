@@ -292,8 +292,8 @@ p { margin: 0; }
 .link.klein { font-size: 13px; }
 .monat.probe .monat-name { color: #7A7264; }
 /* Morning Brief */
-.brief-kopf { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-.brief-kopf h2 { font-size: 17px; margin: 0; }
+.datum-knopf { background: none; border: 0; padding: 6px 0; min-height: 36px; margin: 0; font: inherit; font-weight: 400; color: var(--blau); cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.brief-punkt { text-decoration: none; display: inline-block; margin-left: 2px; }
 .brief-text { margin-top: 8px; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
 .brief-text p { margin: 6px 0; }
 .brief-text h4 { margin: 14px 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--blau); }
@@ -303,3 +303,4 @@ p { margin: 0; }
 .brief-text blockquote { margin: 8px 0; padding: 6px 10px; border-left: 3px solid var(--hellblau); background: rgba(169,196,245,.15); border-radius: 4px; }
 .brief-text hr { border: 0; border-top: 1px solid var(--linie); margin: 10px 0; }
 .brief-text a { color: var(--blau); }
+.hinweis.demo { background: #E7EEFC; border-color: var(--hellblau); }

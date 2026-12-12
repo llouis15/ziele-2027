@@ -1,6 +1,7 @@
 // Ziele 2027 – Steuerung: Zustand, Ereignisse, Dialoge, Sync.
 
-import { loadJSON, saveJSON, emptyState, merge, isTestMode, upsert, SCHEMA, validateState, restamp } from './store.js';
+import { loadJSON, saveJSON, emptyState, merge, isTestMode, isDemo, upsert, SCHEMA, validateState, restamp } from './store.js';
+import { buildDemo, demoBrief } from './demo.js';
 import * as D from './dates.js';
 import * as M from './model.js';
 import * as S from './stats.js';
@@ -15,9 +16,16 @@ import * as N from './notion.js';
 
 D.initClock();
 const testMode = isTestMode();
+const demo = isDemo();
+const testLabel = demo ? 'Demo' : 'Testmodus';
 const $ = (id) => document.getElementById(id);
 
-let state = loadJSON('state', null) || emptyState();
+// Die Demo startet bei jedem Öffnen frisch mit denselben Beispieldaten
+if (demo) {
+  try { Object.keys(localStorage).filter((k) => k.startsWith('ziele2027:demo:')).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* egal */ }
+}
+let state = demo ? buildDemo() : (loadJSON('state', null) || emptyState());
+if (demo) saveJSON('state', state);
 let conflicts = loadJSON('conflicts2', []);
 let tab = loadJSON('tab', 'dashboard');
 let showYesterday = false;
@@ -30,7 +38,7 @@ let changeSeq = 0; // zählt lokale Änderungen, damit ein laufender Sync sie ni
 
 // Testeinträge des Prototyps entfernen
 if (M.cleanupPrototype(state)) persist();
-try { localStorage.removeItem('ziele2027:conflicts'); } catch (e) { /* egal */ }
+if (!testMode) { try { localStorage.removeItem('ziele2027:conflicts'); localStorage.removeItem('ziele2027:briefZu'); } catch (e) { /* egal */ } }
 
 function badDayKey() { return `badDay-${D.today()}`; }
 function isBadDay() { return loadJSON(badDayKey(), false); }
@@ -45,9 +53,6 @@ function notionCtx() {
   if (!notionEnabled()) return { enabled: false };
   return { enabled: true, loading: notionLoading, ...N.cached() };
 }
-// Brief ist morgens offen; einklappen gilt bis zum nächsten Tag
-function briefOpen() { return loadJSON('briefZu', '') !== D.today(); }
-
 function applyNotionDays() { S.setExternalDays(notionEnabled() ? N.cached().doneDays : {}); }
 
 async function refreshNotion({ quiet = true } = {}) {
@@ -117,9 +122,9 @@ function renderSettingsSafely() {
 function ctx() {
   D.setProbe(!!M.settings(state).probelauf);
   return {
-    state, t: D.today(), tab, sync, testMode, conflicts, hasData: hasData(),
+    state, t: D.today(), tab, sync, testMode, demo, conflicts, hasData: hasData(),
     showYesterday, badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
-    account: account(), diag: diagnose(), notion: notionCtx(), briefOpen: briefOpen(),
+    account: account(), diag: diagnose(), notion: notionCtx(), brief: demo ? demoBrief() : notionEnabled() ? N.cached().brief : null,
   };
 }
 
@@ -166,6 +171,7 @@ function renderDialog() {
   else if (kind === 'day') html = V.dayDialog(c, arg);
   else if (kind === 'amount') html = V.amountDialog(c, arg.id, arg.day);
   else if (kind === 'probe') html = V.probeDialog(c);
+  else if (kind === 'brief') html = V.briefDialog(c);
   else if (kind === 'html') html = arg;
   const box = $('dlgInhalt');
   const scroll = $('dlg').scrollTop;
@@ -254,7 +260,7 @@ function mayRedirectNow() {
 }
 
 async function runSync({ allowRedirect = false } = {}) {
-  if (testMode) { setSync('Testmodus', 'warn'); return; }
+  if (testMode) { setSync(testLabel, 'warn'); return; }
   if (syncing) { syncAgain = true; return; }
   if (!hasClientId()) { setSync('Client-ID fehlt', 'warn'); return; }
   if (!navigator.onLine) { setSync('Offline', 'warn'); return; }
@@ -384,7 +390,9 @@ const actions = {
   'toggle-yesterday': () => { showYesterday = !showYesterday; render(); },
   'heat-day': (el) => openDialog('day', el.dataset.day),
   'probe-info': () => openDialog('probe'),
-  'brief-toggle': () => { saveJSON('briefZu', briefOpen() ? D.today() : ''); render(); },
+  'brief': () => openDialog('brief'),
+  'demo-open': () => { location.href = './?demo'; },
+  'demo-exit': () => { location.href = './'; },
   'probe-toggle': () => {
     const on = !M.settings(state).probelauf;
     commit(() => M.setSettings(state, on ? { probelauf: true, probeSince: D.today() } : { probelauf: false }));
@@ -761,7 +769,7 @@ function init() {
   initTimer();
   applyNotionDays();
   render();
-  if (testMode) setSync('Testmodus', 'warn');
+  if (testMode) setSync(testLabel, 'warn');
   else runSync({ allowRedirect: true });
   if (r && r.error === 'scope') toast('Drive-Zugriff fehlt – bitte neu anmelden und das Häkchen setzen');
   else if (r && !r.ok && !r.silent) toast('Anmeldung abgebrochen');

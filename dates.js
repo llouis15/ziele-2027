@@ -9,7 +9,8 @@ let sim = null;
 
 export function initClock(search = (typeof location !== 'undefined' ? location.search : '')) {
   sim = null;
-  const p = new URLSearchParams(search).get('testdatum');
+  const q = new URLSearchParams(search);
+  const p = q.has('demo') ? '2027-06-16T09:30' : q.get('testdatum');
   if (!p) return;
   const d = new Date(p.length <= 10 ? `${p}T12:00:00` : p);
   if (!isNaN(d)) sim = { base: d.getTime(), started: Date.now() };

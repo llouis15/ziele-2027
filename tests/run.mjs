@@ -334,5 +334,26 @@ ok(S.heatLevel(0) === 0 && S.heatLevel(1) === 1 && S.heatLevel(3) === 3 && S.hea
   ok(h.includes('href="https://claude.ai/artifact/x"') && !h.includes('javascript:'), 'Brief: nur https-Links');
 }
 
+// ---- Demo-Modus ----
+{
+  D.setProbe(false);
+  const { buildDemo, demoBrief, DEMO_TODAY } = await import('../demo.js');
+  const demo = buildDemo();
+  const demo2 = buildDemo();
+  ok(validateState(JSON.parse(JSON.stringify(demo))) === null, 'Demo-Daten sind gültig');
+  ok(M.goals(demo).length >= 10, 'Demo hat alle Ziele');
+  const pr = (st) => M.goals(st).map((g) => Math.round(S.goalProgress(st, g, DEMO_TODAY).pct || 0)).join();
+  ok(pr(demo) === pr(demo2), 'Demo sieht bei jedem Start gleich aus');
+  const all = S.overallProgress(demo, DEMO_TODAY);
+  ok(all > 25 && all < 75, `Gesamtfortschritt Mitte Juni plausibel (${Math.round(all)} %)`);
+  ok(S.activeRatio(demo, DEMO_TODAY).active > 120, 'viele aktive Tage');
+  ok(!list(demo, 'habitLog').some((h) => h.day >= DEMO_TODAY), 'heute ist noch nichts abgehakt');
+  ok(demoBrief().blocks.length > 5, 'Demo-Brief vorhanden');
+  D.initClock('?demo&testdatum=2027-03-01');
+  ok(D.today() === DEMO_TODAY, 'Demo hat immer ihr eigenes Datum');
+  D.initClock('');
+  console.log('   Demo:', M.goals(demo).map((g) => `${g.title.slice(0, 28)}… ${S.goalProgress(demo, g, DEMO_TODAY).text}`).join('\n         '));
+}
+
 console.log(fails ? `\n${fails} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden');
 process.exit(fails ? 1 : 0);

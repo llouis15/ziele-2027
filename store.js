@@ -5,12 +5,17 @@
 export const SCHEMA = 3; // 2: wiederkehrende Aufgaben · 3: Mengen-Ziele (amountLog)
 const PREFIX = 'ziele2027';
 
+// Demo (?demo): erfundene Beispieldaten in einem eigenen Speicherbereich. Testmodus (?testdatum=…): simuliertes Datum.
+// Beide synchronisieren nicht und sehen den echten Stand nicht.
+export function isDemo() {
+  try { return new URLSearchParams(location.search).has('demo'); } catch (e) { return false; }
+}
 export function isTestMode() {
-  try { return new URLSearchParams(location.search).has('testdatum'); } catch (e) { return false; }
+  try { return isDemo() || new URLSearchParams(location.search).has('testdatum'); } catch (e) { return false; }
 }
 
 export function storageKey(name) {
-  return `${PREFIX}:${isTestMode() ? 'test:' : ''}${name}`;
+  return `${PREFIX}:${isDemo() ? 'demo:' : isTestMode() ? 'test:' : ''}${name}`;
 }
 
 export function loadJSON(name, fallback) {
