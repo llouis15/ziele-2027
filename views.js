@@ -108,6 +108,13 @@ function tiles(ctx, day) {
       <span class="k-sub">${done ? 'erledigt' : 'antippen = erledigt'}</span>
       <span class="k-haken" aria-hidden="true">${done ? '✓' : ''}</span></button>`;
   }
+  for (const g of M.amountGoals(state)) {
+    const n = M.amountOnDay(state, g.id, day);
+    h += `<button type="button" class="kachel ${n ? 'erledigt' : ''}" data-a="amount-add" data-id="${esc(g.id)}" data-day="${day}">
+      <span class="k-titel">${esc(g.habitLabel || 'Menge')}</span>
+      <span class="k-sub">${n ? `${esc(S.fmtAmount(n))} ${esc(g.unit || '')} · + mehr` : `+ ${esc(g.unit || 'Menge')} eintragen`}</span>
+      <span class="k-haken" aria-hidden="true">${n ? '✓' : '+'}</span></button>`;
+  }
   const trainingGoal = M.goals(state).find((g) => g.kind === 'training');
   const sessions = M.sessionsForDay(state, day);
   sessions.forEach((s, i) => {
@@ -225,6 +232,20 @@ function heatmap(ctx) {
     <div class="karte"><div class="heatmap" role="group" aria-label="${act.size} aktive Tage von 365">${months}</div>
     <div class="legende-heat"><span>weniger</span>${[0, 1, 2, 3, 4, 5].map((l) => `<span class="tag s${l}" aria-hidden="true"></span>`).join('')}<span>mehr</span></div>
     <p class="leise klein" style="margin-top:6px">Je mehr du an einem Tag erledigst, desto dunkler das Feld. Tipp auf einen Tag für Details.</p></div>`;
+}
+
+export function amountDialog(ctx, goalId, day) {
+  const g = M.getGoal(ctx.state, goalId);
+  if (!g) return dlgFrame('Eintragen', '<p>Dieses Ziel gibt es nicht mehr.</p>');
+  const today = M.amountOnDay(ctx.state, g.id, day);
+  const p = S.goalProgress(ctx.state, g, ctx.t);
+  return dlgFrame(`${g.habitLabel || 'Menge'} eintragen`, `
+    <p class="leise" style="margin-bottom:10px">${esc(D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' }))}${today ? ` · bisher ${esc(S.fmtAmount(today))} ${esc(g.unit || '')}` : ''}</p>
+    <form class="formular" data-form="amount-quick" data-goal="${esc(g.id)}" data-day="${day}">
+      <label class="feld">Wie viel${g.unit ? ` (${esc(g.unit)})` : ''}?<input name="amount" required inputmode="decimal" autocomplete="off" placeholder="z. B. 5,5"></label>
+      <button type="submit" class="knopf haupt">Eintragen</button>
+    </form>
+    <p class="leise klein" style="margin-top:10px">${esc(p.text)}</p>`);
 }
 
 export function dayDialog(ctx, day) {
@@ -451,6 +472,20 @@ export function goalDialog(ctx, goalId) {
       <div style="display:flex;gap:8px"><input class="eingabe" name="text" required maxlength="200" placeholder="Neuer Teilschritt, mit Verb vorne" aria-label="Neuer Teilschritt">
       <button type="submit" class="knopf haupt">+</button></div></form>`;
 
+  // Mengen-Einträge
+  if (g.kind === 'menge') {
+    const entries = M.amountEntries(state, g.id);
+    body += `<hr class="trenner"><h3>Einträge</h3>
+      <form class="formular" data-form="amount-add" data-goal="${esc(g.id)}" style="margin-top:8px"><div style="display:flex;gap:8px">
+        <input class="eingabe" type="date" name="day" value="${t < D.yearStart() ? D.yearStart() : t}" min="${D.yearStart()}" max="${t > D.yearEnd() ? D.yearEnd() : t < D.yearStart() ? D.yearStart() : t}" style="width:auto" aria-label="Datum">
+        <input class="eingabe" name="amount" required inputmode="decimal" placeholder="${esc(g.unit || 'Menge')}" aria-label="Menge" style="flex:1;min-width:0">
+        <button type="submit" class="knopf haupt">+</button></div></form>
+      <ul class="schritt-liste" style="margin-top:6px">${entries.slice(0, 30).map((e) => `<li>
+        <span class="schritt-text">${esc(D.fmtDay(e.day, { weekday: 'short', day: 'numeric', month: 'numeric' }))} · <b>${esc(S.fmtAmount(e.amount))} ${esc(g.unit || '')}</b></span>
+        <button type="button" class="icon-knopf" data-a="amount-del" data-id="${esc(e.id)}" aria-label="Eintrag löschen">×</button></li>`).join('') || '<li class="leise">Noch keine Einträge.</li>'}</ul>
+      ${entries.length > 30 ? `<p class="leise klein">… und ${entries.length - 30} ältere</p>` : ''}`;
+  }
+
   // Wiederkehrende Aufgaben
   const recs = M.recurringOfGoal(state, g.id);
   const rs = S.recurringStats(state, g.id);
@@ -513,7 +548,10 @@ export function goalDialog(ctx, goalId) {
       <label class="feld">Messart<select data-goal-f="kind" data-id="${g.id}">${kindOpts}</select></label>
     </div>
     ${freq ? `<label class="feld">Frage beim Check<input data-goal-f="question" data-id="${g.id}" value="${esc(g.question || '')}" maxlength="120"></label>` : ''}
-    ${g.kind === 'gewohnheit' ? `<label class="feld">Kurzname auf der Kachel<input data-goal-f="habitLabel" data-id="${g.id}" value="${esc(g.habitLabel || '')}" maxlength="30"></label>` : ''}
+    ${g.kind === 'gewohnheit' || g.kind === 'menge' ? `<label class="feld">Kurzname auf der Kachel<input data-goal-f="habitLabel" data-id="${g.id}" value="${esc(g.habitLabel || '')}" maxlength="30" placeholder="${g.kind === 'menge' ? 'z. B. Laufen' : ''}"></label>` : ''}
+    ${g.kind === 'menge' ? `<div class="zweispaltig">
+      <label class="feld">Ziel fürs Jahr<input data-goal-f="target" data-id="${g.id}" value="${g.target ? esc(S.fmtAmount(g.target).replace(/\./g, '')) : ''}" inputmode="decimal" placeholder="z. B. 500"></label>
+      <label class="feld">Einheit<input data-goal-f="unit" data-id="${g.id}" value="${esc(g.unit || '')}" maxlength="12" placeholder="z. B. km"></label></div>` : ''}
     <div class="feld">Quartale (keins gewählt = ganzjährig)<div class="wahl">
       ${[1, 2, 3, 4].map((q) => `<label><input type="checkbox" data-goal-q="${q}" data-id="${g.id}" ${qs.includes(q) ? 'checked' : ''}> Q${q}</label>`).join('')}
     </div></div>
@@ -558,7 +596,7 @@ export function newGoalDialog(ctx, areaId) {
         <label class="feld">Messart<select name="kind">${kindOpts}</select></label>
       </div>
       <label class="feld">Frage beim Check (nur bei Checks)<input name="question" maxlength="120" placeholder="z. B. Diesen Monat eingehalten?"></label>
-      <label class="feld">Kurzname auf der Kachel (nur bei Gewohnheiten)<input name="habitLabel" maxlength="30"></label>
+      <label class="feld">Kurzname auf der Kachel (nur bei Gewohnheiten und Mengen)<input name="habitLabel" maxlength="30"></label>
       <button type="submit" class="knopf haupt">${n >= 3 ? 'Trotzdem anlegen' : 'Anlegen'}</button>
     </form>`);
 }

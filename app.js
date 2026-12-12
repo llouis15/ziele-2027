@@ -96,6 +96,14 @@ async function notionDone(id) {
   }
 }
 
+// "5,5" oder "5.5" → 5.5; ungültig oder ≤ 0 → null
+function parseAmount(v) {
+  const t = String(v).trim();
+  if (!/^\d+([.,]\d+)?$/.test(t)) return null;
+  const n = Number(t.replace(',', '.'));
+  return Number.isFinite(n) && n > 0 && n <= 10000 ? n : null;
+}
+
 // Einstellungen nicht neu zeichnen, während dort gerade getippt wird
 function renderSettingsSafely() {
   const a = document.activeElement;
@@ -152,6 +160,7 @@ function renderDialog() {
   } else if (kind === 'review') html = V.reviewDialog(c, arg);
   else if (kind === 'settings') html = V.settingsDialog(c);
   else if (kind === 'day') html = V.dayDialog(c, arg);
+  else if (kind === 'amount') html = V.amountDialog(c, arg.id, arg.day);
   else if (kind === 'html') html = arg;
   const box = $('dlgInhalt');
   const scroll = $('dlg').scrollTop;
@@ -369,6 +378,12 @@ const actions = {
 
   'toggle-yesterday': () => { showYesterday = !showYesterday; render(); },
   'heat-day': (el) => openDialog('day', el.dataset.day),
+  'amount-add': (el) => {
+    if (!D.inYear(el.dataset.day)) { toast('Einträge zählen ab 1. Januar 2027'); return; }
+    openDialog('amount', { id: el.dataset.id, day: el.dataset.day });
+    setTimeout(() => { const i = document.querySelector('[data-form="amount-quick"] input'); if (i) i.focus(); }, 50);
+  },
+  'amount-del': (el) => commit(() => M.deleteAmount(state, el.dataset.id)),
   'rec-toggle': (el) => {
     const r = M.allRecurring(state).find((x) => x.id === el.dataset.id);
     if (!r) return;
@@ -500,6 +515,20 @@ const forms = {
     const inp = document.querySelector('[data-form="dlg-step-add"] input[name="text"]');
     if (inp) inp.focus();
   },
+  'amount-quick': (f) => {
+    const n = parseAmount(f.amount.value);
+    if (n == null) { toast('Bitte eine Zahl größer 0 eingeben, z. B. 5,5'); return; }
+    commit(() => M.addAmount(state, f.dataset.goal, f.dataset.day, n));
+    closeDialog();
+    const g = M.getGoal(state, f.dataset.goal);
+    toast(`${S.fmtAmount(n)}${g && g.unit ? ` ${g.unit}` : ''} eingetragen`);
+  },
+  'amount-add': (f) => {
+    const n = parseAmount(f.amount.value);
+    if (n == null) { toast('Bitte eine Zahl größer 0 eingeben, z. B. 5,5'); return; }
+    if (!D.inYear(f.day.value) || f.day.value > D.today()) { toast('Bitte ein Datum in 2027 bis heute wählen'); return; }
+    commit(() => M.addAmount(state, f.dataset.goal, f.day.value, n));
+  },
   'rec-add': (f) => {
     const text = f.text.value.trim();
     if (!text) return;
@@ -579,6 +608,10 @@ function onFieldChange(el) {
     const f = el.dataset.goalF;
     let v = el.type === 'checkbox' ? el.checked : el.value.trim();
     if (f === 'title' && !v) return;
+    if (f === 'target') {
+      v = v === '' ? 0 : parseAmount(v);
+      if (v == null) { toast('Bitte eine Zahl eingeben, z. B. 500'); return; }
+    }
     commit(() => M.updateGoal(state, id, { [f]: v }), { redrawDialog: f === 'kind' });
   } else if (el.dataset.goalQ) {
     const qs = [...document.querySelectorAll(`[data-goal-q][data-id="${id}"]`)].filter((x) => x.checked).map((x) => Number(x.dataset.goalQ));

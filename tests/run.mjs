@@ -245,5 +245,32 @@ ok(S.heatLevel(0) === 0 && S.heatLevel(1) === 1 && S.heatLevel(3) === 3 && S.hea
   ok(M.recurringForDay(v, '2027-01-09').some((x) => x.r.id === wt.id), 'werktags-Aufgabe vom Freitag erscheint am Samstag');
 }
 
+// ---- Mengen-Ziel (z. B. Kilometer) ----
+{
+  const m = emptyState();
+  const a = M.addArea(m, 'Fitness');
+  const g = M.addGoal(m, { areaId: a.id, title: 'Ich bin 2027 mindestens 500 km gelaufen.', kind: 'menge', unit: 'km', target: 500, habitLabel: 'Laufen' }, '2026-12-12');
+  M.addAmount(m, g.id, '2027-01-04', 5.5);
+  M.addAmount(m, g.id, '2027-01-04', 4.5);
+  M.addAmount(m, g.id, '2027-01-07', 10);
+  M.addAmount(m, g.id, '2026-12-20', 8); // vor 2027 zählt nicht
+  ok(M.amountOnDay(m, g.id, '2027-01-04') === 10, 'Tagessumme aus mehreren Läufen');
+  const p = S.goalProgress(m, M.getGoal(m, g.id), '2027-01-10');
+  ok(Math.abs(p.pct - 4) < 0.001 && p.text.startsWith('20 von 500 km'), 'Fortschritt: 20 von 500 km = 4 %');
+  ok(/im Plan wären 14/.test(p.text), 'Plan-Wert anteilig zum Jahr (10 von 365 Tagen)');
+  ok(S.dayCounts(m).get('2027-01-04') === 2, 'jeder Lauf zählt in die Heatmap');
+  ok(S.dayDetails(m, '2027-01-07').includes('Laufen: 10 km'), 'Tagesansicht zeigt den Lauf');
+  ok(validateState(JSON.parse(JSON.stringify(m))) === null, 'Stand mit Mengen-Ziel ist gültig');
+  const bad = JSON.parse(JSON.stringify(m)); const eid = Object.keys(bad.collections.amountLog)[0];
+  bad.collections.amountLog[eid].amount = -3;
+  ok(validateState(bad) !== null, 'negative Menge abgelehnt');
+  const bad2 = JSON.parse(JSON.stringify(m)); delete bad2.collections.amountLog[eid].day;
+  ok(validateState(bad2) !== null, 'Mengen-Eintrag ohne Datum abgelehnt');
+  const ng = M.addGoal(m, { areaId: a.id, title: 'Ohne Ziel', kind: 'menge', unit: 'km' }, '2026-12-12');
+  ok(S.goalProgress(m, M.getGoal(m, ng.id), '2027-01-10').pct === 0, 'Mengen-Ziel ohne Zielwert: 0 %, kein Absturz');
+  M.deleteGoal(m, g.id);
+  ok(!list(m, 'amountLog').some((e) => e.goalId === g.id), 'Ziel löschen löscht seine Einträge');
+}
+
 console.log(fails ? `\n${fails} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden');
 process.exit(fails ? 1 : 0);

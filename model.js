@@ -14,6 +14,7 @@ export const KINDS = {
   monatscheck: 'Monats-Check (Ja/Nein, 12 Monate)',
   wochencheck: 'Wochen-Check (Ja/Nein, 52 Wochen)',
   regelwerk: 'Erst Teilschritte, danach Monats-Check',
+  menge: 'Menge zählen (z. B. Kilometer, Ziel fürs Jahr)',
 };
 
 export const STEP_SIZES = { klein: 'klein', mittel: 'mittel', gross: 'Arbeitsblock' };
@@ -71,6 +72,7 @@ export function updateGoal(state, id, data) { return upsert(state, 'goals', id, 
 export function deleteGoal(state, id) {
   for (const s of stepsOfGoal(state, id, { all: true })) remove(state, 'steps', s.id);
   for (const r of recurringOfGoal(state, id, { all: true })) remove(state, 'recurring', r.id);
+  for (const e of list(state, 'amountLog').filter((x) => x.goalId === id)) remove(state, 'amountLog', e.id);
   remove(state, 'goals', id);
 }
 export function moveGoal(state, id, dir) {
@@ -227,6 +229,19 @@ export function moveSession(state, s, toDay) {
 
 export function addExtraSession(state, day, label) {
   return upsert(state, 'trainingExtra', newId(), { day, label, done: false });
+}
+
+// ---------- Mengen (Ziele vom Typ "menge", z. B. gelaufene Kilometer) ----------
+export function amountGoals(state) { return goals(state).filter((g) => g.kind === 'menge' && !g.placeholder); }
+export function amountEntries(state, goalId) {
+  return list(state, 'amountLog').filter((e) => e.goalId === goalId).sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
+}
+export function addAmount(state, goalId, day, amount) {
+  return upsert(state, 'amountLog', newId(), { goalId, day, amount: Math.round(Number(amount) * 100) / 100 });
+}
+export function deleteAmount(state, id) { remove(state, 'amountLog', id); }
+export function amountOnDay(state, goalId, day) {
+  return amountEntries(state, goalId).filter((e) => e.day === day).reduce((s, e) => s + e.amount, 0);
 }
 
 // ---------- Wiederkehrende Aufgaben ----------

@@ -24,6 +24,7 @@ export function dayCounts(state) {
   for (const c of list(state, 'checks')) add(c.answeredDay);
   for (const g of list(state, 'goals')) if (g.done) add(g.doneDay);
   for (const r of list(state, 'recurringLog')) if (r.status === 'erledigt') add(r.day);
+  for (const a of list(state, 'amountLog')) add(a.day);
   for (const [d, n] of Object.entries(externalDays)) add(d, Number(n) || 0);
   return m;
 }
@@ -59,6 +60,11 @@ export function dayDetails(state, day) {
   }
   for (const c of list(state, 'checks')) if (c.answeredDay === day) out.push(`Check: ${gTitle(c.goalId)} – ${c.value === 'ja' ? 'Ja' : 'Nein'}`);
   for (const g of list(state, 'goals')) if (g.done && g.doneDay === day) out.push(`Ziel erreicht: ${g.title}`);
+  for (const a of list(state, 'amountLog')) {
+    if (a.day !== day) continue;
+    const g = getGoal(state, a.goalId);
+    out.push(`${g ? (g.habitLabel || 'Menge') : 'Menge'}: ${fmtAmount(a.amount)} ${g ? (g.unit || '') : ''}`.trim());
+  }
   const n = Number(externalDays[day]) || 0;
   if (n) out.push(`${n} Notion-${n === 1 ? 'Aufgabe' : 'Aufgaben'}`);
   return out;
@@ -175,6 +181,19 @@ function baseProgress(state, g, t, cache) {
         text: `${ts.doneYear} von ${need} nötigen Trainings · bisher ${ts.doneToDate}/${ts.plannedToDate} (${quote} %)`,
       };
     }
+    case 'menge': {
+      const target = Number(g.target) || 0;
+      const unit = g.unit || '';
+      let sum = 0;
+      for (const a of list(state, 'amountLog')) if (a.goalId === g.id && inYear(a.day)) sum += a.amount;
+      if (!target) return { pct: 0, text: `${fmtAmount(sum)} ${unit} · Ziel noch nicht festgelegt` };
+      const elapsed = t < yearStart() ? 0 : Math.min(365, daysElapsed(t) + 1);
+      const plan = Math.round((target * elapsed) / 365);
+      return {
+        pct: Math.min(100, (sum / target) * 100),
+        text: `${fmtAmount(sum)} von ${fmtAmount(target)} ${unit}${elapsed ? ` · im Plan wären ${fmtAmount(plan)}` : ''}`,
+      };
+    }
     case 'monatscheck':
     case 'wochencheck': {
       const periods = checkPeriods(g);
@@ -221,6 +240,10 @@ export function areaProgress(state, areaId, t = today(), cache = {}) {
 
 export function stepsDoneCount(state) {
   return list(state, 'steps').filter((s) => s.done).length;
+}
+
+export function fmtAmount(n) {
+  return Number(n || 0).toLocaleString('de-DE', { maximumFractionDigits: 2 });
 }
 
 // ---------- Bingo ----------
