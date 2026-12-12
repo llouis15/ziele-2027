@@ -19,6 +19,13 @@
 body { margin: 0; min-height: 100vh; background: var(--beige); }
 h2 { font-size: 18px; font-weight: 600; margin: 0 0 8px; }
 
+/* Fester Streifen hinter der iPhone-Statusleiste: iOS nimmt dafür die Farbe eines festen
+   Elements am oberen Rand. Ohne ihn erscheint dort ein heller Schleier in Hintergrundfarbe. */
+.statusleiste {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 50;
+  height: env(safe-area-inset-top); background: var(--navy); pointer-events: none;
+}
+
 .kopf {
   background: var(--navy);
   color: var(--beige);
