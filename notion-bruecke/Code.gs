@@ -124,7 +124,7 @@ function listTasks_(today) {
   const done = queryAll_({
     and: [
       { property: 'Status', status: { equals: 'Erledigt' } },
-      { property: 'Erledigt am', date: { on_or_after: '2027-01-01' } },
+      { property: 'Erledigt am', date: { on_or_after: '2026-12-01' } },
     ],
   }, null, 20);
   const doneDays = {};

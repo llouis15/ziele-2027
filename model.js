@@ -4,7 +4,7 @@
 import { upsert, remove, list, get, newId } from './store.js';
 import {
   today, addDays, inYear, monthKey, isoWeekKey, lastDayOfMonth, weekMonday, yearMonths, yearWeeks,
-  quarterOf, weekday, yearStart, yearEnd, yearDays, YEAR,
+  quarterOf, weekday, yearStart, yearEnd, yearDays, YEAR, START,
 } from './dates.js';
 
 export const KINDS = {
@@ -55,13 +55,13 @@ export function getGoal(state, id) { return get(state, 'goals', id); }
 
 // Wie viele Ziele wurden im aktuellen Quartal neu angelegt? (Regel: höchstens 3)
 export function newGoalsThisQuarter(state, t = today()) {
-  const q = quarterOf(t);
+  const q = t < START ? 0 : quarterOf(t);
   if (q < 1 || q > 4) return 0;
   return goals(state, { all: true }).filter((g) => g.addedQuarter === q).length;
 }
 
 export function addGoal(state, data, t = today()) {
-  const q = quarterOf(t);
+  const q = t < START ? 0 : quarterOf(t);
   const order = Math.max(0, ...goals(state, { all: true }).map((g) => g.order ?? 0)) + 1;
   return upsert(state, 'goals', newId(), {
     kind: 'meilenstein', measure: '', quarters: [], placeholder: false, status: 'aktiv', done: false,
@@ -193,12 +193,15 @@ export function updatePlanEntry(state, id, weekdayNum, label, t = today()) {
 }
 
 // Alle geplanten Trainings an einem Tag (aus Wochenplan + verschobene/zusätzliche).
+// Vor dem Probelauf Angelegtes beginnt am 1. Januar; im Probelauf gilt es schon ab 1. Dezember.
+function startOf(validFrom) { return !validFrom || validFrom === START ? yearStart() : validFrom; }
+
 export function sessionsForDay(state, day) {
   const out = [];
   if (!inYear(day)) return out;
   const wd = weekday(day);
   for (const p of list(state, 'trainingPlan')) {
-    if (p.weekday !== wd || p.validFrom > day || (p.validTo && p.validTo < day)) continue;
+    if (p.weekday !== wd || startOf(p.validFrom) > day || (p.validTo && p.validTo < day)) continue;
     const log = get(state, 'trainingLog', `${p.id}|${day}`);
     const status = log ? log.status : 'offen';
     if (status === 'gestrichen' || status === 'verschoben') continue;
@@ -292,10 +295,10 @@ export function deleteRecurring(state, id) { remove(state, 'recurring', id); }
 const occCache = new Map();
 export function occurrences(r, quarters = []) {
   const qs = Array.isArray(quarters) ? quarters : [];
-  const key = `${r.rhythm}|${r.weekday}|${r.validFrom}|${r.validTo || ''}|${qs.join(',')}`;
+  const key = `${yearStart()}|${r.rhythm}|${r.weekday}|${r.validFrom}|${r.validTo || ''}|${qs.join(',')}`;
   if (occCache.has(key)) return occCache.get(key);
   let out = [];
-  const from = r.validFrom || yearStart();
+  const from = startOf(r.validFrom);
   if (r.rhythm === 'taeglich' || r.rhythm === 'werktags') {
     for (const d of yearDays()) {
       if (d < from || (r.rhythm === 'werktags' && weekday(d) > 5)) continue;
@@ -363,10 +366,11 @@ export function checkFrequency(goal) {
 
 // Ab welchem Monat läuft der Check? Beim Typ "regelwerk" erst, wenn alle Teilschritte erledigt sind.
 export function checkStartMonth(goal) {
-  if (goal.kind !== 'regelwerk') return `${YEAR}-01`;
+  const first = monthKey(yearStart());
+  if (goal.kind !== 'regelwerk') return first;
   if (!goal.done || !goal.doneDay) return null;
   const m = monthKey(goal.doneDay);
-  return m < `${YEAR}-01` ? `${YEAR}-01` : m;
+  return m < first ? first : m;
 }
 
 export function checkPeriods(goal) {
@@ -388,10 +392,14 @@ export function periodOpensOn(period) {
 // Fällige, noch offene Checks (inkl. verpasster), für die Karte "Heute".
 export function dueChecks(state, t = today()) {
   const out = [];
+  // Im Probelauf: Zeiträume, die vor seinem Start schon vorbei waren, nicht nachfordern.
+  const since = (get(state, 'settings', 'main') || {}).probeSince || '';
+  const closes = (p) => (p.includes('-W') ? addDays(weekMonday(p), 6) : lastDayOfMonth(p));
   for (const g of goals(state)) {
     if (g.placeholder || !checkFrequency(g)) continue;
     for (const p of checkPeriods(g)) {
       if (periodOpensOn(p) > t) continue;
+      if (p < String(YEAR) && since && closes(p) < since) continue;
       if (!getCheck(state, g.id, p)) out.push({ goal: g, period: p });
     }
   }

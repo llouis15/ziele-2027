@@ -2,7 +2,7 @@
 
 import { list } from './store.js';
 import {
-  today, inYear, yearDays, yearStart, yearEnd, daysElapsed, isoWeekKey, addDays, HABIT_TARGET_DAYS,
+  today, inYear, yearDays, YEAR, yearStart, yearEnd, daysElapsed, isoWeekKey, addDays, HABIT_TARGET_DAYS,
 } from './dates.js';
 import {
   goals, stepsOfGoal, sessionsForDay, checkPeriods, getCheck, bingoCells, habitDone,
@@ -187,7 +187,7 @@ function baseProgress(state, g, t, cache) {
       let sum = 0;
       for (const a of list(state, 'amountLog')) if (a.goalId === g.id && inYear(a.day)) sum += a.amount;
       if (!target) return { pct: 0, text: `${fmtAmount(sum)} ${unit} · Ziel noch nicht festgelegt` };
-      const elapsed = t < yearStart() ? 0 : Math.min(365, daysElapsed(t) + 1);
+      const elapsed = t < `${YEAR}-01-01` ? 0 : Math.min(365, daysElapsed(t) + 1); // im Probelauf kein Plan-Wert
       const plan = Math.round((target * elapsed) / 365);
       return {
         pct: Math.min(100, (sum / target) * 100),
@@ -198,9 +198,9 @@ function baseProgress(state, g, t, cache) {
     case 'wochencheck': {
       const periods = checkPeriods(g);
       const yes = periods.filter((p) => { const c = getCheck(state, g.id, p); return c && c.value === 'ja'; }).length;
-      const total = g.kind === 'monatscheck' ? 12 : 52;
+      const total = periods.length; // 12 bzw. 52, im Probelauf plus Dezember
       const unit = g.kind === 'monatscheck' ? 'Monaten' : 'Wochen';
-      return { pct: (yes / total) * 100, text: `Ja in ${yes} von ${total} ${unit}` };
+      return { pct: total ? Math.min(100, (yes / total) * 100) : 0, text: `Ja in ${yes} von ${total} ${unit}` };
     }
     case 'regelwerk': {
       const periods = checkPeriods(g);

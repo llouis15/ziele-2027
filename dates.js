@@ -86,7 +86,17 @@ export function weekMonday(wKey) {
   return dayKey(jan4);
 }
 
-export function yearStart() { return `${YEAR}-01-01`; }
+// Probelauf: Im Dezember davor zählt schon alles mit, als liefe das Jahr bereits.
+// Ab dem 1. Januar endet er von selbst, dann zählt nur noch das echte Jahr.
+export const START = `${YEAR}-01-01`;
+export const PROBE_START = `${YEAR - 1}-12-01`;
+let probeOn = false;
+let probeT = null; // nur für Tests: festes "heute"
+export function setProbe(on, t = null) { probeOn = !!on; probeT = t; }
+// Wird bei jedem Aufruf neu bewertet, damit der Probelauf am 1. Januar sofort endet.
+export function probeActive() { return probeOn && (probeT || today()) < START; }
+
+export function yearStart() { return probeActive() ? PROBE_START : START; }
 export function yearEnd() { return `${YEAR}-12-31`; }
 
 export function inYear(key) { return key >= yearStart() && key <= yearEnd(); }
@@ -98,12 +108,19 @@ export function yearDays() {
 }
 
 export function yearMonths() {
-  return Array.from({ length: 12 }, (_, i) => `${YEAR}-${pad(i + 1)}`);
+  const months = Array.from({ length: 12 }, (_, i) => `${YEAR}-${pad(i + 1)}`);
+  return probeActive() ? [`${YEAR - 1}-12`, ...months] : months;
 }
 
 // Die 52 ISO-Wochen, die 2027 zugeordnet sind (1.–3. Januar gehören zur letzten Woche 2026).
 export function yearWeeks() {
-  return Array.from({ length: 52 }, (_, i) => `${YEAR}-W${pad(i + 1)}`);
+  const weeks = Array.from({ length: 52 }, (_, i) => `${YEAR}-W${pad(i + 1)}`);
+  if (!probeActive()) return weeks;
+  const probe = [];
+  for (let d = PROBE_START; d < START; d = addDays(d, 7)) probe.push(isoWeekKey(d));
+  const last = isoWeekKey(addDays(START, -1));
+  if (!probe.includes(last)) probe.push(last);
+  return [...probe, ...weeks];
 }
 
 export const QUARTERS = [
@@ -113,9 +130,9 @@ export const QUARTERS = [
   { q: 4, label: 'Q4', months: 'Oktober – Dezember', start: `${YEAR}-10-01`, end: `${YEAR}-12-31` },
 ];
 
-// 0 = vor 2027, 1–4 = Quartal, 5 = nach 2027
+// 0 = vor 2027, 1–4 = Quartal, 5 = nach 2027. Der Probelauf im Dezember zählt als Q1.
 export function quarterOf(key) {
-  if (key < yearStart()) return 0;
+  if (key < START) return key >= yearStart() ? 1 : 0;
   if (key > yearEnd()) return 5;
   return Math.floor((Number(key.slice(5, 7)) - 1) / 3) + 1;
 }
@@ -128,7 +145,7 @@ export function daysElapsed(t = today()) {
 }
 
 export function daysUntilStart(t = today()) {
-  return Math.max(0, diffDays(t, yearStart()));
+  return Math.max(0, diffDays(t, START));
 }
 
 export function fmtDay(key, opts = { weekday: 'short', day: 'numeric', month: 'short' }) {

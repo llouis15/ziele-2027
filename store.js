@@ -169,6 +169,8 @@ export function validateState(data) {
       if (e.recId != null && !ID_RE.test(String(e.recId))) return `Verweis in ${name} ist beschädigt.`;
       if (name === 'settings') {
         if (e.notionUrl != null && e.notionUrl !== '' && !/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/.test(String(e.notionUrl))) return 'Adresse der Notion-Brücke ist beschädigt.';
+        if (e.probelauf != null && typeof e.probelauf !== 'boolean') return 'Einstellungen sind beschädigt.';
+        if (e.probeSince != null && !DAY_RE.test(String(e.probeSince))) return 'Einstellungen sind beschädigt.';
         for (const k of ['pomodoroWork', 'pomodoroPause', 'lastExportAt']) {
           if (e[k] != null && (typeof e[k] !== 'number' || !Number.isFinite(e[k]) || e[k] < 0)) return 'Einstellungen sind beschädigt.';
         }

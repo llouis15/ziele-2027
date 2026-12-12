@@ -47,6 +47,8 @@ p { margin: 0; }
 .kopf-titel { font-size: 26px; font-weight: 600; }
 .kopf-rechts { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .ring text { font-family: inherit; }
+.ring-knopf { background: none; border: 0; padding: 0; margin: 0; cursor: pointer; border-radius: 50%; line-height: 0; }
+.ring-knopf:focus-visible { outline: 2px solid var(--hellblau); outline-offset: 2px; }
 .pill {
   font-size: 12px; padding: 5px 10px; border-radius: 999px; border: 0;
   background: var(--navy-2); color: var(--beige); white-space: nowrap; min-height: 36px; padding: 8px 12px;
@@ -288,3 +290,4 @@ p { margin: 0; }
 .ueberfaellig { color: #B4441F; font-weight: 600; }
 .hinweis-fehler { color: #8A2E12; background: #F7E3D6; border-radius: 8px; padding: 6px 10px; }
 .link.klein { font-size: 13px; }
+.monat.probe .monat-name { color: #7A7264; }

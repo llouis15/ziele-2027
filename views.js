@@ -15,15 +15,16 @@ const bar = (p) => `<div class="balken" aria-hidden="true"><i style="width:${Mat
 function ring(t) {
   const r = 26;
   const c = 2 * Math.PI * r;
-  const before = t < D.yearStart();
+  const before = t < D.START;
+  const probe = before && D.probeActive();
   const frac = before ? 0 : Math.min(1, D.daysElapsed(t) / 365);
   const n = D.daysUntilStart(t);
   const shown = Math.floor(frac * 100);
   const big = before ? String(n) : `${shown}%`;
-  const top = before ? 'Start in' : '';
-  const small = before ? (n === 1 ? 'Tag' : 'Tagen') : 'vom Jahr';
-  const label = before ? `Start in ${n} ${n === 1 ? 'Tag' : 'Tagen'}` : `${shown} Prozent des Jahres vorbei`;
-  return `<svg class="ring" width="70" height="70" viewBox="0 0 70 70" role="img" aria-label="${label}">
+  const top = probe ? 'Probelauf' : before ? 'Start in' : '';
+  const small = probe ? (n === 1 ? 'Tag bis Start' : 'Tage bis Start') : before ? (n === 1 ? 'Tag' : 'Tagen') : 'vom Jahr';
+  const label = probe ? `Probelauf, noch ${n} ${n === 1 ? 'Tag' : 'Tage'} bis zum Start` : before ? `Start in ${n} ${n === 1 ? 'Tag' : 'Tagen'}` : `${shown} Prozent des Jahres vorbei`;
+  const svg = `<svg class="ring" width="70" height="70" viewBox="0 0 70 70" role="img" aria-label="${label}">
     <circle cx="35" cy="35" r="${r}" fill="none" stroke="#2C3E66" stroke-width="8"/>
     ${frac > 0 ? `<circle cx="35" cy="35" r="${r}" fill="none" stroke="#2F5BD3" stroke-width="8" stroke-linecap="round"
       stroke-dasharray="${(frac * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 35 35)"/>` : ''}
@@ -31,6 +32,7 @@ function ring(t) {
     <text x="35" y="${top ? 40 : 37}" text-anchor="middle" font-size="16" font-weight="600" fill="#F3EDE2">${big}</text>
     <text x="35" y="${top ? 51 : 49}" text-anchor="middle" font-size="8" fill="#A9C4F5">${small}</text>
   </svg>`;
+  return before ? `<button type="button" class="ring-knopf" data-a="probe-info" aria-label="${label}. Antippen: Probelauf">${svg}</button>` : svg;
 }
 
 const GEAR = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" aria-hidden="true">
@@ -215,7 +217,9 @@ function heatmap(ctx) {
   const { state, t } = ctx;
   const counts = S.dayCounts(state);
   let months = '';
-  D.yearMonths().forEach((m, mi) => {
+  D.yearMonths().forEach((m) => {
+    const mi = Number(m.slice(5, 7)) - 1;
+    const probeMonth = `${m}-01` < D.START;
     const first = `${m}-01`;
     let cells = '<span class="wt">M</span><span class="wt">D</span><span class="wt">M</span><span class="wt">D</span><span class="wt">F</span><span class="wt">S</span><span class="wt">S</span>';
     for (let i = 1; i < D.weekday(first); i++) cells += '<span></span>';
@@ -225,11 +229,11 @@ function heatmap(ctx) {
       const future = d > t;
       cells += `<button type="button" class="hm s${lvl}${future ? ' zukunft' : ''}${d === t ? ' heute' : ''}" data-a="heat-day" data-day="${d}" aria-label="${esc(D.fmtDay(d))}: ${n} erledigt"></button>`;
     }
-    months += `<div class="monat"><div class="monat-name">${MONTH_SHORT[mi]}</div><div class="monat-grid">${cells}</div></div>`;
+    months += `<div class="monat${probeMonth ? ' probe' : ''}"><div class="monat-name">${MONTH_SHORT[mi]}${probeMonth ? ` ${m.slice(2, 4)} · Probe` : ''}</div><div class="monat-grid">${cells}</div></div>`;
   });
   const act = S.activeDays(state);
   return `<div class="abschnitt"><h2>2027 im Kalender</h2></div>
-    <div class="karte"><div class="heatmap" role="group" aria-label="${act.size} aktive Tage von 365">${months}</div>
+    <div class="karte"><div class="heatmap" role="group" aria-label="${act.size} aktive Tage von ${D.yearDays().length}">${months}</div>
     <div class="legende-heat"><span>weniger</span>${[0, 1, 2, 3, 4, 5].map((l) => `<span class="hm s${l}" aria-hidden="true"></span>`).join('')}<span>mehr</span></div>
     <p class="leise klein" style="margin-top:6px">Je mehr du an einem Tag erledigst, desto dunkler das Feld. Tipp auf einen Tag für Details.</p></div>`;
 }
@@ -246,6 +250,22 @@ export function amountDialog(ctx, goalId, day) {
       <button type="submit" class="knopf haupt">Eintragen</button>
     </form>
     <p class="leise klein" style="margin-top:10px">${esc(p.text)}</p>`);
+}
+
+export function probeDialog(ctx) {
+  const on = D.probeActive();
+  const n = D.daysUntilStart(ctx.t);
+  if (ctx.t >= D.START) return dlgFrame('Probelauf', '<p>Der Probelauf ist vorbei, 2027 läuft.</p>');
+  return dlgFrame('Probelauf im Dezember', `
+    <p>Bis zum Start sind es noch ${n} ${n === 1 ? 'Tag' : 'Tage'}. Im Probelauf kannst du die App schon jetzt richtig benutzen:</p>
+    <ul class="tag-liste" style="margin:10px 0">
+      <li>Gewohnheiten, Trainings, Kilometer und wiederkehrende Aufgaben zählen schon ab 1. Dezember.</li>
+      <li>Fortschritt, aktive Tage, Serie und Heatmap (mit Dezember als Probemonat) laufen mit.</li>
+      <li>Der Monats-Check für Dezember und die Wochen-Checks kommen wie später auch.</li>
+    </ul>
+    <p>Am <b>1. Januar</b> endet der Probelauf von selbst: Die Zählung startet bei null, die Dezember-Einträge zählen nicht für 2027. Alles, was du eingerichtet hast, bleibt: Trainingsplan, wiederkehrende Aufgaben, erledigte Teilschritte, Bingo.</p>
+    <p class="leise klein" style="margin-top:8px">Gilt auf allen deinen Geräten (wird synchronisiert).</p>
+    <button type="button" class="knopf ${on ? '' : 'haupt'}" style="margin-top:12px;width:100%" data-a="probe-toggle">${on ? 'Probelauf beenden' : 'Probelauf starten'}</button>`);
 }
 
 export function dayDialog(ctx, day) {
@@ -301,6 +321,7 @@ export function dashboard(ctx) {
   const day = showYesterday ? D.addDays(t, -1) : t;
   const dayLabel = D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' });
   const before = t < D.yearStart();
+  const probe = D.probeActive();
   return `${banners(ctx)}
     <section aria-label="Heute">
       <div class="heute-kopf"><h2>${showYesterday ? 'Gestern' : 'Heute'} <span class="leise" style="font-weight:400">· ${esc(dayLabel)}</span></h2>
@@ -308,7 +329,8 @@ export function dashboard(ctx) {
           <button type="button" class="link" data-a="toggle-yesterday">${showYesterday ? 'Zurück zu heute' : 'Gestern nachtragen'}</button>
           ${showYesterday ? '' : `<button type="button" class="link" data-a="toggle-badday">${badDay ? 'Normaler Tag' : 'Wenig Energie?'}</button>`}
         </div></div>
-      ${before ? '<p class="leise klein" style="margin-top:4px">Gewohnheiten zählen ab 1. Januar. Teilschritte, die du schon vorher erledigst, zählen als Vorbereitung mit.</p>' : ''}
+      ${before ? '<p class="leise klein" style="margin-top:4px">Gewohnheiten zählen ab 1. Januar. Teilschritte, die du schon vorher erledigst, zählen als Vorbereitung mit. <button type="button" class="link" data-a="probe-info">Schon im Dezember ausprobieren?</button></p>' : ''}
+      ${probe ? '<p class="leise klein" style="margin-top:4px">Probelauf: Alles zählt schon mit. Am 1. Januar startet die Zählung neu bei null. <button type="button" class="link" data-a="probe-info">Mehr</button></p>' : ''}
       <div class="kacheln">${tiles(ctx, day)}</div>
       ${showYesterday ? '' : nextStepCard(ctx)}
       ${recurringCard(ctx, day)}
@@ -688,6 +710,9 @@ export function settingsDialog(ctx) {
         <button type="button" class="knopf" data-a="sync-now">Jetzt synchronisieren</button>
         ${account ? '<button type="button" class="knopf gefahr klein" data-a="logout">Abmelden</button>' : ''}`}
       </div></section>
+    ${ctx.t < D.START ? `<section class="karte"><h3>Probelauf im Dezember</h3>
+      <p class="leise klein" style="margin:4px 0 8px">${D.probeActive() ? 'Läuft: Alles zählt schon ab 1. Dezember mit und startet am 1. Januar neu bei null.' : 'Die App schon vor dem 1. Januar richtig benutzen. Ab 1. Januar zählt dann nur noch 2027.'}</p>
+      <button type="button" class="knopf" data-a="probe-info">${D.probeActive() ? 'Probelauf ansehen oder beenden' : 'Probelauf starten'}</button></section>` : ''}
     <section class="karte"><h3>Notion-Aufgaben</h3>
       <p class="leise" style="margin:6px 0 8px">Zeigt deine heute fälligen und überfälligen Notion-Aufgaben unter „Heute“. Dafür braucht es die Notion-Brücke (ein kleines Google-Skript in deinem Konto). Hier die Adresse des Skripts eintragen, sie endet auf <code>/exec</code>.</p>
       <label class="feld">Adresse der Notion-Brücke<input class="eingabe" data-notion-url value="${esc(set.notionUrl || '')}" placeholder="https://script.google.com/macros/s/…/exec" inputmode="url" autocomplete="off" spellcheck="false"></label>

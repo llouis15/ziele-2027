@@ -112,6 +112,7 @@ function renderSettingsSafely() {
 }
 
 function ctx() {
+  D.setProbe(!!M.settings(state).probelauf);
   return {
     state, t: D.today(), tab, sync, testMode, conflicts, hasData: hasData(),
     showYesterday, badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
@@ -161,6 +162,7 @@ function renderDialog() {
   else if (kind === 'settings') html = V.settingsDialog(c);
   else if (kind === 'day') html = V.dayDialog(c, arg);
   else if (kind === 'amount') html = V.amountDialog(c, arg.id, arg.day);
+  else if (kind === 'probe') html = V.probeDialog(c);
   else if (kind === 'html') html = arg;
   const box = $('dlgInhalt');
   const scroll = $('dlg').scrollTop;
@@ -378,6 +380,13 @@ const actions = {
 
   'toggle-yesterday': () => { showYesterday = !showYesterday; render(); },
   'heat-day': (el) => openDialog('day', el.dataset.day),
+  'probe-info': () => openDialog('probe'),
+  'probe-toggle': () => {
+    const on = !M.settings(state).probelauf;
+    commit(() => M.setSettings(state, on ? { probelauf: true, probeSince: D.today() } : { probelauf: false }));
+    closeDialog();
+    toast(on ? 'Probelauf läuft – alles zählt schon mit' : 'Probelauf beendet');
+  },
   'amount-add': (el) => {
     if (!D.inYear(el.dataset.day)) { toast('Einträge zählen ab 1. Januar 2027'); return; }
     openDialog('amount', { id: el.dataset.id, day: el.dataset.day });

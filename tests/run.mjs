@@ -272,5 +272,52 @@ ok(S.heatLevel(0) === 0 && S.heatLevel(1) === 1 && S.heatLevel(3) === 3 && S.hea
   ok(!list(m, 'amountLog').some((e) => e.goalId === g.id), 'Ziel löschen löscht seine Einträge');
 }
 
+// ---- Probelauf im Dezember ----
+{
+  const P = emptyState();
+  const a = M.addArea(P, 'Fitness');
+  const hab = M.addGoal(P, { areaId: a.id, title: 'Lesen', kind: 'gewohnheit', habitLabel: 'Lesen' }, '2026-12-12');
+  const km = M.addGoal(P, { areaId: a.id, title: '500 km', kind: 'menge', unit: 'km', target: 500, habitLabel: 'Laufen' }, '2026-12-12');
+  const mc = M.addGoal(P, { areaId: a.id, title: 'Plus?', kind: 'monatscheck', question: 'Plus?' }, '2026-12-12');
+  const q1 = M.addGoal(P, { areaId: a.id, title: 'Nur Q1', kind: 'meilenstein', quarters: [1] }, '2026-12-12');
+  ok(M.getGoal(P, hab.id).addedQuarter == null, 'Ziel vor 2027 zählt nicht als neues Q1-Ziel');
+
+  D.setProbe(false, '2026-12-12');
+  ok(D.yearStart() === '2027-01-01' && !D.probeActive(), 'ohne Probelauf beginnt das Jahr am 1. Januar');
+  const pe = M.addPlanEntry(P, 1, 'Handball', '2026-12-05');
+  const rv = M.addRecurring(P, mc.id, 'Vorher angelegt', 'taeglich', 7, '2026-12-05');
+  ok(pe.validFrom === '2027-01-01' && rv.validFrom === '2027-01-01', 'vor dem Probelauf Angelegtes beginnt am 1. Januar');
+  D.setProbe(true, '2026-12-12');
+  ok(D.yearStart() === '2026-12-01' && D.probeActive(), 'Probelauf zählt ab 1. Dezember');
+  ok(M.sessionsForDay(P, '2026-12-14').some((x) => x.planId === pe.id), 'vorher angelegter Trainingsplan gilt im Probelauf');
+  ok(M.occurrences(rv)[0].opens === '2026-12-01', 'vorher angelegte Aufgabe gilt im Probelauf ab 1. Dezember');
+  ok(D.quarterOf('2026-12-12') === 1 && D.daysUntilStart('2026-12-12') === 20, 'Dezember zählt als Q1, Countdown bleibt 20 Tage');
+  ok(D.yearMonths().length === 13 && D.yearMonths()[0] === '2026-12', 'Dezember 2026 als 13. Monat');
+  ok(D.yearWeeks().slice(0, 5).join() === '2026-W49,2026-W50,2026-W51,2026-W52,2026-W53', 'Wochen-Checks ab KW 49');
+  M.toggleHabit(P, hab.id, '2026-12-12');
+  M.addAmount(P, km.id, '2026-12-12', 8);
+  ok(S.dayCounts(P).get('2026-12-12') === 2, 'Dezember-Einträge in der Heatmap');
+  ok(S.goalProgress(P, M.getGoal(P, km.id), '2026-12-12').text.startsWith('8 von 500 km'), 'Kilometer im Dezember zählen');
+  ok(M.checkPeriods(M.getGoal(P, mc.id))[0] === '2026-12', 'Monats-Check Dezember im Probelauf');
+  const r = M.addRecurring(P, q1.id, 'Lernen', 'woche', 1, '2026-12-12');
+  ok(r.validFrom === '2026-12-12' && M.occurrences(r, [1])[0].opens === '2026-12-14', 'Q1-Aufgabe läuft im Probelauf ab nächstem Montag');
+  ok(validateState(JSON.parse(JSON.stringify((M.setSettings(P, { probelauf: true, probeSince: '2026-12-12' }), P)))) === null, 'Einstellung Probelauf ist gültig');
+  const wc = M.addGoal(P, { areaId: a.id, title: 'Woche?', kind: 'wochencheck', question: 'Woche?' }, '2026-12-12');
+  ok(!M.dueChecks(P, '2026-12-12').some((x) => x.goal.id === wc.id && x.period === '2026-W49'), 'vergangene Woche vor dem Probelauf wird nicht nachgefordert');
+  ok(M.dueChecks(P, '2026-12-12').some((x) => x.goal.id === wc.id && x.period === '2026-W50'), 'laufende Woche ist fällig');
+  M.setCheck(P, mc.id, '2026-12', 'ja', '2026-12-28');
+  ok(/Ja in 1 von 13 Monaten/.test(S.goalProgress(P, M.getGoal(P, mc.id), '2026-12-28').text), 'Monats-Check im Probelauf: von 13');
+  ok(!/im Plan/.test(S.goalProgress(P, M.getGoal(P, km.id), '2026-12-12').text), 'kein Plan-Wert im Probelauf');
+
+  D.setProbe(true, '2027-01-01');
+  ok(D.yearStart() === '2027-01-01' && !D.probeActive(), 'am 1. Januar endet der Probelauf von selbst');
+  ok(!S.dayCounts(P).has('2026-12-12'), 'Dezember zählt danach nicht mehr');
+  ok(S.goalProgress(P, M.getGoal(P, km.id), '2027-01-02').text.startsWith('0 von 500 km'), 'Kilometer starten 2027 bei null');
+  ok(M.checkPeriods(M.getGoal(P, mc.id))[0] === '2027-01', 'Monats-Checks wieder ab Januar');
+  ok(M.occurrences(r, [1])[0].opens === '2027-01-04', 'wiederkehrende Aufgabe läuft 2027 normal weiter');
+  ok(M.occurrences(rv)[0].opens === '2027-01-01' && !M.sessionsForDay(P, '2026-12-14').length, 'ab Januar gilt wieder nur 2027');
+  D.setProbe(false);
+}
+
 console.log(fails ? `\n${fails} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden');
 process.exit(fails ? 1 : 0);
