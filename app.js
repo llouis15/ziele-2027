@@ -457,6 +457,15 @@ const actions = {
   'review': (el) => openDialog('review', Number(el.dataset.q)),
 
   'goal': (el) => openDialog('goal', el.dataset.id),
+  'plan-open': (el) => {
+    openDialog('goal', el.dataset.id);
+    setTimeout(() => {
+      const h = document.getElementById('wochenplan');
+      if (h) h.scrollIntoView({ block: 'center' });
+      const i = document.querySelector('[data-form="plan-add"] input[name="label"]');
+      if (i) i.focus({ preventScroll: true });
+    }, 60);
+  },
   'goal-add': (el) => openDialog('goal-new', el.dataset.area || (M.areas(state)[0] || {}).id),
   'goal-done': (el) => {
     const g = M.getGoal(state, el.dataset.id);

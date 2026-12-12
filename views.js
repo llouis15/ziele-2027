@@ -127,7 +127,7 @@ function tiles(ctx, day) {
     </div>`;
   });
   if (trainingGoal && !M.trainingPlan(state, { all: true }).length) {
-    h += `<button type="button" class="kachel leer" data-a="goal" data-id="${trainingGoal.id}">+ Trainingsplan anlegen</button>`;
+    h += `<button type="button" class="kachel leer" data-a="plan-open" data-id="${trainingGoal.id}">+ Trainingsplan anlegen</button>`;
   }
   return h || '<p class="leise">Keine Gewohnheiten angelegt.</p>';
 }
@@ -223,14 +223,14 @@ function heatmap(ctx) {
       const n = counts.get(d) || 0;
       const lvl = S.heatLevel(n);
       const future = d > t;
-      cells += `<button type="button" class="tag s${lvl}${future ? ' zukunft' : ''}${d === t ? ' heute' : ''}" data-a="heat-day" data-day="${d}" aria-label="${esc(D.fmtDay(d))}: ${n} erledigt"></button>`;
+      cells += `<button type="button" class="hm s${lvl}${future ? ' zukunft' : ''}${d === t ? ' heute' : ''}" data-a="heat-day" data-day="${d}" aria-label="${esc(D.fmtDay(d))}: ${n} erledigt"></button>`;
     }
     months += `<div class="monat"><div class="monat-name">${MONTH_SHORT[mi]}</div><div class="monat-grid">${cells}</div></div>`;
   });
   const act = S.activeDays(state);
   return `<div class="abschnitt"><h2>2027 im Kalender</h2></div>
     <div class="karte"><div class="heatmap" role="group" aria-label="${act.size} aktive Tage von 365">${months}</div>
-    <div class="legende-heat"><span>weniger</span>${[0, 1, 2, 3, 4, 5].map((l) => `<span class="tag s${l}" aria-hidden="true"></span>`).join('')}<span>mehr</span></div>
+    <div class="legende-heat"><span>weniger</span>${[0, 1, 2, 3, 4, 5].map((l) => `<span class="hm s${l}" aria-hidden="true"></span>`).join('')}<span>mehr</span></div>
     <p class="leise klein" style="margin-top:6px">Je mehr du an einem Tag erledigst, desto dunkler das Feld. Tipp auf einen Tag für Details.</p></div>`;
 }
 
@@ -524,7 +524,7 @@ export function goalDialog(ctx, goalId) {
   if (g.kind === 'training') {
     const plan = M.trainingPlan(state);
     const wdOpts = (cur) => D.WEEKDAYS.map((w, i) => `<option value="${i + 1}" ${cur === i + 1 ? 'selected' : ''}>${w}</option>`).join('');
-    body += `<hr class="trenner"><h3>Wochenplan</h3><p class="leise klein" style="margin:4px 0 6px">Änderungen gelten ab heute, vergangene Wochen bleiben, wie sie waren.</p>
+    body += `<hr class="trenner"><h3 id="wochenplan">Wochenplan</h3><p class="leise klein" style="margin:4px 0 6px">Trag ein, an welchen Wochentagen du was trainierst (z. B. Dienstag Handball, Donnerstag Laufen). Diese Trainings erscheinen dann am jeweiligen Tag unter „Heute“ zum Abhaken. Änderungen gelten ab heute, vergangene Wochen bleiben, wie sie waren.</p>
       <ul class="schritt-liste">${plan.map((e) => `<li>
         <select class="eingabe" style="width:auto" data-plan-f="weekday" data-id="${e.id}" aria-label="Wochentag">${wdOpts(e.weekday)}</select>
         <input class="eingabe" style="flex:1;min-width:0" value="${esc(e.label)}" data-plan-f="label" data-id="${e.id}" aria-label="Training" maxlength="60">
