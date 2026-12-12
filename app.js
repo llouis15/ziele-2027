@@ -25,6 +25,7 @@ let dialog = null; // { kind, arg }
 let sync = { text: '…', kind: '' };
 let syncing = false;
 let lastError = '';
+let changeSeq = 0; // zählt lokale Änderungen, damit ein laufender Sync sie nicht verschluckt
 
 // Testeinträge des Prototyps entfernen
 if (M.cleanupPrototype(state)) persist();
@@ -115,7 +116,6 @@ function toast(text) {
   toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
 }
 
-let changeSeq = 0; // zählt lokale Änderungen, damit ein laufender Sync sie nicht verschluckt
 function persist() {
   changeSeq++;
   const ok = saveJSON('state', state);

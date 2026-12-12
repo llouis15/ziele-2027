@@ -40,5 +40,18 @@
   <input type="file" id="importFile" accept="application/json,.json" hidden>
 
   <script type="module" src="app.js"></script>
+  <script>
+    // Falls die App nicht startet: Hinweis statt weißer Seite.
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        var k = document.getElementById('kopf');
+        if (k && !k.children.length) {
+          document.getElementById('inhalt').innerHTML = '<div class="karte" style="margin:16px"><h2>App startet nicht</h2>' +
+            '<p style="margin:8px 0 12px">Bitte neu laden. Hilft das nicht, gib Claude Bescheid.</p>' +
+            '<button class="knopf haupt" onclick="location.reload()">Neu laden</button></div>';
+        }
+      }, 4000);
+    });
+  </script>
 </body>
 </html>

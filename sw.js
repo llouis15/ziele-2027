@@ -2,7 +2,7 @@
 // Strategie: zuerst Netz (immer aktuell), bei Funkloch nach 3 s der gespeicherte Stand.
 // Google-Anmeldung und Drive-API werden nie zwischengespeichert.
 
-const VERSION = 'v1.0.1';
+const VERSION = 'v1.0.2';
 const CACHE = `ziele2027-${VERSION}`;
 const FONT_CACHE = 'ziele2027-fonts';
 const SHELL = [
@@ -12,7 +12,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -28,6 +28,12 @@ function withTimeout(promise, ms) {
     const t = setTimeout(() => reject(new Error('timeout')), ms);
     promise.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
   });
+}
+
+// Immer beim Server nachfragen (statt den Browser-Cache zu nehmen), damit nie alte und neue Dateien gemischt werden.
+// Navigationsanfragen lassen sich nicht mit Optionen kopieren, daher dort nur die Adresse übernehmen.
+function fresh(req) {
+  return req.mode === 'navigate' ? new Request(req.url, { cache: 'no-cache' }) : new Request(req, { cache: 'no-cache' });
 }
 
 self.addEventListener('fetch', (event) => {
@@ -52,7 +58,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {
-      const res = await withTimeout(fetch(req), 3000);
+      const res = await withTimeout(fetch(fresh(req)), 3000);
       if (res.ok) cache.put(req, res.clone());
       return res;
     } catch (e) {
