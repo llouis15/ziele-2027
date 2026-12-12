@@ -354,6 +354,58 @@ ok(S.heatLevel(0) === 0 && S.heatLevel(1) === 1 && S.heatLevel(3) === 3 && S.hea
   ok(h.includes('href="https://claude.ai/artifact/x"') && !h.includes('javascript:'), 'Brief: nur https-Links');
 }
 
+// ---- Morning Brief: Brief-Optik ----
+{
+  const B = await import('../brief.js');
+  const e = B.parseEvent('09:30–11:00 · Long Run · optional · Sport');
+  ok(e && e.start === 570 && e.end === 660 && e.title === 'Long Run' && e.extra === 'optional' && e.cat === 'sport', 'Brief: Termin wird erkannt');
+  const e2 = B.parseEvent('13:00–16:00 · Work (TR)');
+  ok(e2 && e2.cat === 'tr' && e2.title === 'Work', 'Brief: Kategorie in Klammern');
+  ok(B.parseEvent('frei 11:00–13:00') === null && B.parseEvent('Heute keine Termine') === null, 'Brief: frei und Text sind keine Termine');
+  ok(B.parseEvent('ganztägig · Dritter Advent · Feiertag').allDay, 'Brief: ganztägig');
+  const w = B.parseWeather(['Morgens 2–3°, Glätte, bis 40 % Niesel · mittags 3–4°, bis 45 % Regen · abends 2–3°, bis 35 % Regen']);
+  ok(w && w.length === 3 && w[0].label === 'Morgens' && w[0].temp === '2–3°' && /Glätte/.test(w[0].desc), 'Brief: altes Wetterformat in einer Zeile');
+  const w2 = B.parseWeather(['Morgens: 2–3° · Glätte', 'Mittags: 4°', 'Abends: −1 bis 2° · klar', 'Nachts: −3° · Glatteis']);
+  ok(w2 && w2.length === 4 && w2[2].temp === '−1–2°' && w2[3].desc === 'Glatteis' && w2[0].desc === 'Glätte', 'Brief: Wetter als vier Punkte');
+  const L = (x) => ({ t: 'li', r: [{ x }] }); const H = (x) => ({ t: 'h', r: [{ x }] }); const P = (x, b) => ({ t: 'p', r: [{ x, b }] });
+  const html = B.briefView([
+    { t: 'p', r: [{ x: 'Volle Version öffnen', u: 'https://claude.ai/artifact/x' }] }, P('Ruhiger Tag <b>', true), P('Zusammenfassung'),
+    H('Wetter'), L('Morgens: 2° · Regen'), H('Dein Tag'), L('09:00–10:00 · A · Arbeit'), L('09:30–11:00 · <img src=x> · Sport'), L('15:00–16:00 · C'), L('frei 11:00–15:00'),
+    H('Postfach'), L('Keine Mail wartet auf deine Antwort'), H('Morgen'), L('10:00–13:30 · Work · TR'), H('Sonstiges'), L('Extra'),
+  ], '2026-12-12', 'Erstellt heute');
+  ok(!html.includes('<img') && html.includes('Ruhiger Tag &lt;b&gt;'), 'Brief-Optik: Text wird escaped');
+  ok(html.includes('b-wetter') && html.includes('3 Termine') && html.includes('240 min frei') && html.includes('b-morgen') && html.includes('So<strong>13'), 'Brief-Optik: Wetter, Termine, Lücke, Morgen');
+  ok((html.match(/width:calc\(50%/g) || []).length === 2, 'Brief-Optik: überlappende Termine nebeneinander');
+  ok(html.includes('Extra') && html.includes('href="https://claude.ai/artifact/x"'), 'Brief-Optik: unbekannter Abschnitt und Link bleiben');
+  // Randfälle aus der Prüfung
+  ok(B.parseEvent('9–10 Uhr · Meeting').start === 540 && B.parseEvent('09:00 Uhr – 10:00 Uhr: Meeting').title === 'Meeting', 'Brief: lockere Zeitformate');
+  ok(B.parseEvent('09:00−10:00 Meeting').title === 'Meeting' && B.parseEvent('09:00‑10:00 · A').end === 600, 'Brief: andere Bindestriche, ohne Trenner');
+  ok(B.parseEvent('27:00–28:99 · X') === null && B.parseEvent('ganztägig') === null, 'Brief: ungültige Zeiten');
+  const mn = B.parseEvent('22:00–01:00 · Party');
+  ok(mn.end === 1440 && /bis 01:00/.test(mn.extra), 'Brief: über Mitternacht');
+  ok(B.parseEvent('09:00–10:00 · A · constructor').cat === '' && B.parseEvent('09:00–10:00 · A · Sport · optional').cat === 'sport', 'Brief: Kategorie robust');
+  ok(B.parseWeather(['Morgens: 14° · klar', 'Mittag: 24° · sonnig']).length === 2, 'Brief: Wetter im Singular');
+  const pb = B.parseBrief([H('Guten Morgen, Louis'), P('Text'), H('Wetter'), L('Morgens: 2°'), H('Wetter morgen'), L('Morgens: 5°'), H('Postfach heute'), L('Keine'), P('Ende'), { t: 'p', r: [{ x: 'Volle Version öffnen', u: 'https://a.b/c' }] }]);
+  ok(pb.sec.postfach && !pb.sec.morgen && pb.other.length >= 2 && pb.link === 'https://a.b/c', 'Brief: Abschnitte, Duplikate, Link am Ende');
+  const viel = B.briefView([H('Dein Tag'), ...['08:00-11:00 · a', '11:00-14:00 · b', '11:30-12:30 · c', '09:30-12:30 · d', '11:00-13:30 · e', '12:30-14:00 · f', '09:00–09:15 · g', '09:15–09:30 · h'].map(L), P('10:00–11:00 · Absatztermin')], '2026-12-12');
+  ok(/9 Termine/.test(viel), 'Brief: Termine auch aus Absätzen');
+  // Zufallstest: Blöcke dürfen sich nicht überdecken
+  let overlap = 0;
+  for (let run = 0; run < 1500; run++) {
+    const items = [];
+    for (let k = 0, n = 3 + (run % 6); k < n; k++) { const a = 7 * 60 + Math.floor(Math.random() * 48) * 15; const d = 15 * (1 + Math.floor(Math.random() * 12)); const z = Math.min(a + d, 23 * 60 + 45); items.push(L(`${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}–${String(Math.floor(z / 60)).padStart(2, '0')}:${String(z % 60).padStart(2, '0')} · t${k}`)); }
+    const html = B.briefView([H('Dein Tag'), ...items], '2026-12-12');
+    const boxes = [...html.matchAll(/top:([\d.]+)px;height:([\d.]+)px;left:([\d.]+)%;width:calc\(([\d.]+)%/g)].map((m) => ({ t: +m[1], b: +m[1] + +m[2], l: +m[3], r: +m[3] + +m[4] }));
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const A = boxes[i], Bx = boxes[j];
+      if (A.t < Bx.b - 0.5 && Bx.t < A.b - 0.5 && A.l < Bx.r - 0.5 && Bx.l < A.r - 0.5) overlap++;
+    }
+  }
+  ok(overlap === 0, `Brief: keine überdeckten Termine (Zufallstest, ${overlap} Treffer)`);
+  const roh = B.briefView([P('Nur ein Satz'), L('irgendwas')], '2026-12-12');
+  ok(roh.includes('irgendwas'), 'Brief-Optik: unstrukturierter Text geht nicht verloren');
+}
+
 // ---- Demo-Modus ----
 {
   D.setProbe(false);

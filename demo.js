@@ -179,13 +179,14 @@ export function demoBrief() {
   return {
     edited: new Date('2027-06-16T06:17:00').toISOString(),
     blocks: [
-      p('Ein ruhiger Mittwoch mit einem langen Fokusblock am Vormittag.', true),
-      p('Am Nachmittag wird es warm, Schwimmen am Abend passt gut.'),
-      h('Wetter'), p('Morgens 14 °C · mittags 24 °C · abends 21 °C, trocken'),
-      h('Dein Tag'), li('09:00–12:00 · Fokusblock Projektbericht (Arbeit)'), li('frei 12:00–14:00'),
-      li('14:00–15:00 · Team-Meeting (Arbeit)'), li('18:30–19:30 · Schwimmen (Sport)'),
-      h('Postfach'), li('Ferienhaus Portugal: Vermieterin fragt nach der Ankunftszeit'),
-      h('Morgen'), li('Donnerstag: Lauf am Morgen, 22 °C, sonnig'),
+      { t: 'p', r: [{ x: 'Volle Version öffnen', b: false, i: false, u: 'https://example.com/brief' }] },
+      p('Ein ruhiger Mittwoch: vormittags Fokusblock, abends Schwimmen.', true),
+      p('Von 9 bis 12 Uhr arbeitest du am Projektbericht, um 14 Uhr ist das Team-Meeting. Am Nachmittag wird es warm, das Schwimmen am Abend passt gut. Eine Mail wartet auf deine Antwort.'),
+      h('Wetter'), li('Morgens: 14° · klar, leichter Wind'), li('Mittags: 24° · sonnig'), li('Abends: 21° · heiter'), li('Nachts: 15° · klar'),
+      h('Dein Tag'), li('09:00–12:00 · Fokusblock Projektbericht · Arbeit'),
+      li('14:00–15:00 · Team-Meeting · Raum 2 · Arbeit'), li('18:30–19:30 · Schwimmen · Sport'),
+      h('Postfach'), li('Ferienhaus Portugal: Die Vermieterin fragt nach eurer Ankunftszeit.'),
+      h('Morgen'), li('07:00–07:45 · Lauf am Morgen · Sport'), li('10:00–11:00 · Zahnarzt · Privat'), p('Morgen wird es mit 26° noch etwas wärmer, sonnig.'),
     ],
   };
 }

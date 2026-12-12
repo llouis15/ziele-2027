@@ -1,5 +1,6 @@
 // Darstellung: erzeugt HTML für Kopf, Reiter und Dialoge. Alle Nutzertexte laufen durch esc().
 
+import { briefBody, briefView } from './brief.js';
 import * as D from './dates.js';
 import * as M from './model.js';
 import * as S from './stats.js';
@@ -323,35 +324,8 @@ function recurringCard(ctx, day) {
   return `<div class="karte" style="margin-top:10px"><h3 style="margin-bottom:4px">Wiederkehrend</h3><ul class="schritt-liste">${rows}</ul></div>`;
 }
 
-// Morning Brief (kompakte Fassung von der Notion-Seite)
-function briefRich(r) {
-  return r.map((s) => {
-    let h = esc(s.x);
-    if (s.b) h = `<b>${h}</b>`;
-    if (s.i) h = `<i>${h}</i>`;
-    if (s.u && /^https:\/\/[^\s"'<>]+$/.test(s.u)) h = `<a href="${esc(s.u)}" target="_blank" rel="noopener noreferrer">${h}</a>`;
-    return h;
-  }).join('');
-}
-export function briefBody(blocks) {
-  let h = '';
-  let list = '';
-  const close = () => { if (list) { h += `</${list}>`; list = ''; } };
-  for (const b of blocks) {
-    const tag = b.t === 'li' || b.t === 'todo' ? 'ul' : b.t === 'ol' ? 'ol' : '';
-    if (tag !== list) { close(); if (tag) { h += `<${tag}>`; list = tag; } }
-    const txt = briefRich(b.r);
-    if (!txt.trim() && b.t !== 'hr') continue;
-    if (b.t === 'h') h += `<h4>${txt}</h4>`;
-    else if (b.t === 'hr') h += '<hr>';
-    else if (b.t === 'quote') h += `<blockquote>${txt}</blockquote>`;
-    else if (b.t === 'todo') h += `<li class="todo">${b.c ? '☑' : '☐'} ${txt}</li>`;
-    else if (tag) h += `<li>${txt}</li>`;
-    else if (txt) h += `<p>${txt}</p>`;
-  }
-  close();
-  return h;
-}
+// Morning Brief (kompakte Fassung von der Notion-Seite) – Darstellung in brief.js
+export { briefBody };
 // Brief von heute (ab 3 Uhr) oder gestern; sonst null
 export function briefInfo(ctx) {
   const b = ctx.brief;
@@ -365,8 +339,8 @@ export function briefInfo(ctx) {
 export function briefDialog(ctx) {
   const info = briefInfo(ctx);
   if (!info) return dlgFrame('Morning Brief', '<p>Heute gibt es noch keinen Morning Brief.</p>');
-  return dlgFrame('Morning Brief', `<p class="leise klein" style="margin-bottom:6px">${info.age === 0 ? `Heute, ${esc(info.time)} Uhr` : 'Von gestern – der heutige ist noch nicht da'}</p>
-    <div class="brief-text">${briefBody(info.blocks)}</div>`);
+  const meta = info.age === 0 ? `Erstellt heute um ${info.time} Uhr` : 'Von gestern – der heutige ist noch nicht da';
+  return dlgFrame('Morning Brief', briefView(info.blocks, D.addDays(ctx.t, -info.age), meta));
 }
 
 function notionCard(ctx) {
