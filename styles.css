@@ -1,0 +1,77 @@
+:root {
+  --beige: #F3EDE2;
+  --karte: #FBF8F2;
+  --navy: #1B2A4A;
+  --navy-2: #2C3E66;
+  --blau: #2F5BD3;
+  --hellblau: #A9C4F5;
+  --linie: #E4DCCB;
+  --text-leise: #4A5876;
+  --radius: 12px;
+  font-family: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--navy);
+  background: var(--beige);
+  -webkit-text-size-adjust: 100%;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; background: var(--beige); }
+h2 { font-size: 18px; font-weight: 600; margin: 0 0 8px; }
+
+.kopf {
+  background: var(--navy);
+  color: var(--beige);
+  padding: calc(16px + env(safe-area-inset-top)) 18px 16px;
+}
+.kopf-zeile { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.jahr { font-size: 44px; font-weight: 600; line-height: 1; }
+.wort { font-size: 13px; letter-spacing: .18em; color: var(--hellblau); margin-top: 4px; }
+.kopf-hinweis { margin: 10px 0 0; font-size: 13px; color: var(--hellblau); }
+
+.pill {
+  font-size: 12px; padding: 5px 10px; border-radius: 999px;
+  background: var(--navy-2); color: var(--beige); white-space: nowrap;
+}
+.pill.ok { background: #2E6B4F; }
+.pill.warn { background: #8A5A12; }
+
+.inhalt { padding: 14px 14px calc(24px + env(safe-area-inset-bottom)); max-width: 720px; margin: 0 auto; }
+.karte {
+  background: var(--karte); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px;
+  border: 1px solid var(--linie);
+}
+.leise { color: var(--text-leise); font-size: 14px; line-height: 1.5; margin: 0 0 10px; }
+
+.knopfreihe { display: flex; flex-wrap: wrap; gap: 8px; }
+.knopf {
+  font: inherit; font-size: 15px; min-height: 44px; padding: 10px 14px; border-radius: 10px;
+  border: 1.5px solid var(--hellblau); background: var(--karte); color: var(--navy); cursor: pointer;
+}
+.knopf.haupt { background: var(--blau); border-color: var(--blau); color: #fff; }
+.knopf.leise-knopf { border-color: var(--linie); color: var(--text-leise); }
+.knopf:active { transform: scale(.98); }
+.knopf:focus-visible { outline: 3px solid var(--hellblau); outline-offset: 2px; }
+
+.liste { list-style: none; padding: 0; margin: 10px 0 0; }
+.liste li {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 10px 0; border-top: 1px solid var(--linie); font-size: 15px;
+}
+.liste button {
+  font: inherit; font-size: 13px; min-height: 36px; padding: 6px 10px; border-radius: 8px;
+  border: 1px solid var(--linie); background: transparent; color: var(--text-leise); cursor: pointer;
+}
+
+.diagnose { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 0; font-size: 13px; }
+.diagnose dt { color: var(--text-leise); }
+.diagnose dd { margin: 0; word-break: break-word; }
+
+.banner {
+  position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom));
+  display: flex; justify-content: center;
+}
+.banner button {
+  font: inherit; font-size: 15px; padding: 12px 18px; border-radius: 12px; border: 0;
+  background: var(--blau); color: #fff; cursor: pointer;
+}
