@@ -255,6 +255,9 @@ svg.strich { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap
 .dlg-kopf { position: sticky; top: 0; background: var(--dlg-kopf); padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; z-index: 2; }
 .dlg-kopf h2 { font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
 .dlg-zu { border: 1px solid var(--rand); background: var(--karte); color: var(--text); border-radius: 50%; width: 44px; height: 44px; flex: none; font-size: 18px; }
+.dlg-kopf h2 { flex: 1; min-width: 0; }
+.dlg-stift { display: grid; place-items: center; }
+.dlg-stift svg { width: 20px; height: 20px; }
 .dlg-inhalt { padding: 14px 16px 18px; }
 .dlg-inhalt .karte { margin-bottom: 12px; }
 .trenner { border: 0; border-top: 1px solid var(--linie); margin: 14px 0; }
@@ -434,11 +437,11 @@ svg.strich { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap
 .tag-spalte { display: flex; flex-direction: column; gap: 4px; font-variant-numeric: tabular-nums; }
 .sieben .w-bahn { height: 64px; }
 .sieben .w-bahn > i { opacity: 1; }
-.t-schlaf, .t-belastung { color: var(--text); border-bottom: 3px solid var(--schlaf); padding-bottom: 2px; }
-.t-belastung { border-color: var(--belastung); }
+.verlauf + .verlauf { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--linie); }
+.verlauf { margin-top: 8px; }
+.verlauf-kopf { display: flex; justify-content: space-between; font-size: 13px; }
+.verlauf-kopf span { color: var(--text-leise); font-variant-numeric: tabular-nums; }
 .tag-spalte.jetzt .w-tag { color: var(--blau); font-weight: 600; }
-.legende-woche { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 10px; }
-.legende-woche i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
 .zone { display: grid; grid-template-columns: 96px 1fr 62px; gap: 10px; align-items: center; padding: 5px 0; font-size: 13px; }
 .z-bahn { height: 12px; border-radius: 6px; background: var(--linie); overflow: hidden; }
 .z-bahn > i { display: block; height: 100%; border-radius: 6px; }

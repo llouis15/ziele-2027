@@ -6,7 +6,7 @@ import * as C from '../training.js';
 import * as M from '../model.js';
 import * as S from '../stats.js';
 import * as D from '../dates.js';
-import { emptyState, merge, validateState } from '../store.js';
+import { emptyState, get, merge, validateState } from '../store.js';
 
 const ms = (day, time) => new Date(`${day}T${time}:00`).getTime();
 
@@ -111,4 +111,20 @@ export function runTrainingTests(ok) {
   M.setSettings(s, { calOn: false });
   ok(tue().filter((x) => x.done).length === 2 && M.sessionsForDay(s, '2027-03-08')[0].label === 'Plan', 'Kalender ausgeschaltet: Erledigtes bleibt, Wochenplan gilt wieder');
   M.setCalendar(null);
+
+  // ---- Gewohnheit mit Unterpunkten ----
+  const h = emptyState();
+  const r = M.addGoal(h, { areaId: M.addArea(h, 'A').id, title: 'X', kind: 'gewohnheit', habitLabel: 'Morgenroutine' }, '2026-12-12');
+  const goal = () => get(h, 'goals', r.id);
+  const Y = '2027-03-03';
+  ok(M.hasHabitDialog(goal()) && !M.hasHabitDialog({ title: 'Lesen' }), 'Routine: öffnet das Fenster, andere Gewohnheiten nicht');
+  M.toggleHabit(h, r.id, Y);
+  M.setHabitSubs(h, r.id, [{ id: 'a1', text: 'Eins' }, { id: 'b2', text: 'Zwei' }], T);
+  ok(M.habitDone(h, r.id, Y) && M.subDone(h, goal(), Y, 'a1') && !M.habitDone(h, r.id, T), 'Routine: frühere Tage bleiben erledigt');
+  ok(!M.toggleSub(h, goal(), T, 'a1') && !M.habitDone(h, r.id, T) && M.toggleSub(h, goal(), T, 'b2') && M.habitDone(h, r.id, T), 'Routine: erst mit allen Unterpunkten erledigt');
+  M.setHabitSubs(h, r.id, [...M.habitSubs(goal()), { id: 'c3', text: 'Drei' }], T);
+  ok(!M.habitDone(h, r.id, T) && M.subDone(h, goal(), T, 'a1') && M.habitDone(h, r.id, Y), 'Routine: neuer Unterpunkt zählt ab heute');
+  M.setHabitSubs(h, r.id, M.habitSubs(goal()).filter((x) => x.id !== 'c3'), T);
+  ok(M.habitDone(h, r.id, T) && M.toggleSub(h, goal(), T, 'a1') === false && !M.habitDone(h, r.id, T), 'Routine: Unterpunkt löschen und Haken zurücknehmen');
+  ok(validateState(h) === null && validateState({ ...h, collections: { ...h.collections, goals: { g: { ...goal(), subs: [{ id: 'a"', text: 1 }] } } } }) !== null, 'Routine: Daten werden geprüft');
 }

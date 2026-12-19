@@ -1,6 +1,6 @@
 // Ziele 2027 – Steuerung: Zustand, Ereignisse, Dialoge, Sync.
 
-import { loadJSON, saveJSON, emptyState, merge, isTestMode, isDemo, upsert, SCHEMA, validateState, restamp } from './store.js';
+import { loadJSON, saveJSON, emptyState, merge, isTestMode, isDemo, get, newId, upsert, SCHEMA, validateState, restamp } from './store.js';
 import { buildDemo, demoBrief, demoWhoop } from './demo.js';
 import * as D from './dates.js';
 import * as M from './model.js';
@@ -335,7 +335,10 @@ function renderDialog() {
   } else if (kind === 'review') html = V.reviewDialog(c, arg);
   else if (kind === 'settings') html = V.settingsDialog(c);
   else if (kind === 'day') html = V.dayDialog(c, arg);
-  else if (kind === 'amount') html = V.amountDialog(c, arg.id, arg.day, arg.run);
+  else if (kind === 'habit') {
+    html = V.habitDialog(c, arg);
+    if (!html) { closeDialog(); return; }
+  } else if (kind === 'amount') html = V.amountDialog(c, arg.id, arg.day, arg.run);
   else if (kind === 'probe') html = V.probeDialog(c);
   else if (kind === 'brief') html = V.briefDialog(c, arg === 'fehler');
   else if (kind === 'html') html = arg;
@@ -351,6 +354,13 @@ function openDialog(kind, arg) {
   const d = $('dlg');
   if (!d.open) { d.showModal(); d.scrollTop = 0; }
 }
+
+// Unterpunkte der geöffneten Routine ändern
+function changeSubs(fn, opts) {
+  const { id } = dialog.arg;
+  commit(() => M.setHabitSubs(state, id, fn(M.habitSubs(get(state, 'goals', id))), D.today()), opts);
+}
+function addSub(text) { changeSubs((l) => [...l, { id: newId(), text: text.trim() }]); }
 
 function closeDialog() {
   dialog = null;
@@ -676,6 +686,21 @@ const actions = {
     commit(() => M.toggleHabit(state, el.dataset.id, el.dataset.day));
     pop(`.kachel.erledigt[data-a="habit"][data-id="${CSS.escape(el.dataset.id)}"]`);
   },
+  'habit-open': (el) => openDialog('habit', { id: el.dataset.id, day: el.dataset.day, edit: !!el.dataset.edit }),
+  'habit-edit': () => {
+    const input = document.querySelector('#dlgInhalt [data-form="sub-add"] input');
+    if (dialog.arg.edit && input && input.value.trim()) addSub(input.value); // getippt, aber nicht auf + gedrückt
+    dialog.arg.edit = !dialog.arg.edit;
+    renderDialog();
+  },
+  'sub-toggle': (el) => {
+    const { id, day } = dialog.arg;
+    const sub = el.dataset.id;
+    if (commit(() => M.toggleSub(state, get(state, 'goals', id), day, sub))) pop(`.kachel.erledigt[data-a="habit-open"][data-id="${CSS.escape(id)}"]`);
+    const b = document.querySelector(`#dlgInhalt [data-a="sub-toggle"][data-id="${CSS.escape(sub)}"]`);
+    if (b) b.focus();
+  },
+  'sub-del': (el) => changeSubs((l) => l.filter((s) => s.id !== el.dataset.id)),
   'session': (el) => {
     const s = M.sessionsForDay(state, el.dataset.day)[Number(el.dataset.i)];
     if (!s) return;
@@ -836,6 +861,12 @@ const forms = {
     if (!label) return;
     commit(() => M.addPlanEntry(state, Number(f.weekday.value), label));
   },
+  'sub-add': (f) => {
+    if (!f.text.value.trim()) return;
+    addSub(f.text.value);
+    const input = document.querySelector('#dlgInhalt [data-form="sub-add"] input');
+    if (input) input.focus();
+  },
   'extra-add': (f) => {
     const label = f.label.value.trim();
     if (!label) return;
@@ -929,6 +960,10 @@ function onFieldChange(el) {
     commit(() => M.setSettings(state, { notionUrl: v }), { redrawDialog: false });
     applyNotionDays();
     if (v) refreshNotion({ quiet: false });
+  } else if (el.matches('[data-sub-f]')) {
+    const text = el.value.trim();
+    if (!text) { renderDialog(); return; }
+    changeSubs((l) => l.map((s) => (s.id === id ? { ...s, text } : s)), { redrawDialog: false });
   } else if (el.dataset.planF) {
     const p = M.trainingPlan(state).find((x) => x.id === id);
     if (!p) return;

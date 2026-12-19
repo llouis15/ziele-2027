@@ -116,10 +116,12 @@ function tiles(ctx, day) {
   let h = '';
   for (const g of M.habitGoals(state)) {
     const done = M.habitDone(state, g.id, day);
-    h += `<button type="button" class="kachel ${done ? 'erledigt' : ''}" data-a="habit" data-id="${g.id}" data-day="${day}" aria-pressed="${done}">
+    const subs = M.habitSubs(g);
+    const part = subs.filter((s) => M.subDone(state, g, day, s.id)).length;
+    h += `<button type="button" class="kachel ${done ? 'erledigt' : ''}" data-a="${M.hasHabitDialog(g) ? 'habit-open' : 'habit'}" data-id="${g.id}" data-day="${day}" ${M.hasHabitDialog(g) ? 'aria-haspopup="dialog"' : `aria-pressed="${done}"`}>
       ${icon(g.habitLabel || g.title)}
       <span><span class="k-titel">${esc(g.habitLabel || g.title)}</span>
-      <span class="k-sub">${done ? 'erledigt' : 'offen'}</span></span>
+      <span class="k-sub">${done ? 'erledigt' : part ? `${part} von ${subs.length}` : 'offen'}</span></span>
       <span class="k-haken" aria-hidden="true">${done ? '✓' : ''}</span></button>`;
   }
   for (const g of M.amountGoals(state)) {
@@ -468,23 +470,28 @@ function whoopCard(ctx) {
     ${avg.hrv != null || avg.rhr != null ? '<p class="leise klein whoop-text">Ø = dein Schnitt der letzten 14 Tage</p>' : ''}</section>`;
 }
 
-// Letzte 7 Tage: Erholung als Balken, darunter Schlaf und Belastung als Zahlen
+// Letzte 7 Tage: Erholung, Schlaf und Belastung als Balken untereinander, jeder mit eigener Skala ab 0
 function weekCard(ctx) {
   const w = ctx.whoop;
   if (!w.on || !w.data) return '';
   if (!w.data.full) return '<section class="karte"><p class="leise">Für Wochenverlauf und Herzfrequenzzonen braucht das Google-Skript den neuen Code (Anleitung „WHOOP einrichten“, Schritt 1).</p></section>';
   const days = weekView(w.data, ctx.t);
   if (!days.some((d) => d.recovery != null || d.asleep != null || d.strain != null)) return '';
-  const short = (ms) => hours(ms).replace(' h', '');
-  const cols = days.map((d) => {
-    const name = D.WEEKDAYS_SHORT[D.weekday(d.day) - 1];
-    return `<div class="tag-spalte${d.day === ctx.t ? ' jetzt' : ''}" role="img" aria-label="${esc(D.fmtDay(d.day, { weekday: 'long' }))}: Erholung ${d.recovery == null ? 'offen' : `${Math.round(d.recovery)} %`}, Schlaf ${d.asleep == null ? 'offen' : hours(d.asleep)}, Belastung ${d.strain == null ? 'offen' : dec(d.strain)}">
-      <span class="w-km">${d.recovery == null ? '–' : Math.round(d.recovery)}</span><span class="w-bahn"><i style="height:${d.recovery == null ? 0 : Math.max(4, d.recovery)}%;background:var(--${zoneColor(d.recovery)})"></i></span>
-      <span class="t-schlaf">${d.asleep == null ? '–' : short(d.asleep)}</span><span class="t-belastung">${d.strain == null ? '–' : dec(d.strain)}</span><span class="w-tag">${name}</span></div>`;
-  }).join('');
+  const avg = (key) => { const l = days.map((d) => d[key]).filter((x) => x != null); return l.reduce((a, b) => a + b, 0) / l.length; };
+  const chart = (title, key, max, show, label, color) => {
+    if (!days.some((d) => d[key] != null)) return '';
+    const cols = days.map((d) => {
+      const n = d[key];
+      return `<div class="tag-spalte${d.day === ctx.t ? ' jetzt' : ''}"><span class="w-km">${n == null ? '–' : show(n)}</span><span class="w-bahn"><i style="height:${n == null ? 0 : Math.min(100, Math.max(4, (n / max) * 100))}%;background:var(--${color(n)})"></i></span><span class="w-tag">${D.WEEKDAYS_SHORT[D.weekday(d.day) - 1]}</span></div>`;
+    }).join('');
+    const words = days.map((d) => `${D.fmtDay(d.day, { weekday: 'long' })} ${d[key] == null ? 'offen' : label(d[key])}`).join(', ');
+    return `<div class="verlauf" role="img" aria-label="${esc(`${title}: ${words}`)}"><p class="verlauf-kopf"><b>${title}</b><span>Ø ${label(avg(key))}</span></p><div class="wochen sieben">${cols}</div></div>`;
+  };
+  const longest = Math.max(9 * 36e5, ...days.map((d) => d.asleep || 0));
   return `<section class="karte" aria-label="Letzte 7 Tage"><h3>Letzte 7 Tage</h3>
-    <div class="wochen sieben">${cols}</div>
-    <p class="leise klein legende-woche"><span>Balken: Erholung in %</span><span><i style="background:var(--schlaf)"></i>Schlaf in Stunden</span><span><i style="background:var(--belastung)"></i>Belastung</span></p></section>`;
+    ${chart('Erholung', 'recovery', 100, (n) => Math.round(n), (n) => `${Math.round(n)} %`, zoneColor)}
+    ${chart('Schlaf', 'asleep', longest, (n) => hours(n).replace(' h', ''), hours, () => 'schlaf')}
+    ${chart('Belastung', 'strain', 21, dec, dec, () => 'belastung')}</section>`;
 }
 
 const ZONES = ['Locker', 'Grundlage', 'Tempo', 'Schwelle', 'Maximal']; // Zone 1–5
@@ -676,9 +683,31 @@ export function roadmap(ctx) {
 }
 
 // ---------- Dialoge ----------
-export function dlgFrame(title, body) {
-  return `<div class="dlg-kopf"><h2 id="dlgTitel">${esc(title)}</h2><button type="button" class="dlg-zu" data-a="dlg-close" aria-label="Schließen">×</button></div>
+export function dlgFrame(title, body, extra = '') {
+  return `<div class="dlg-kopf"><h2 id="dlgTitel">${esc(title)}</h2>${extra}<button type="button" class="dlg-zu" data-a="dlg-close" aria-label="Schließen">×</button></div>
     <div class="dlg-inhalt">${body}</div>`;
+}
+
+// Routine: Unterpunkte abhaken, über den Stift bearbeiten
+export function habitDialog(ctx, { id, day, edit }) {
+  const { state, t } = ctx;
+  const g = M.habitGoals(state).find((x) => x.id === id);
+  if (!g) return '';
+  const subs = M.habitSubs(g);
+  const name = g.habitLabel || g.title;
+  const done = M.habitDone(state, g.id, day);
+  const row = (attrs, on, text) => `<li><button type="button" class="haken ${on ? 'an' : ''}" ${attrs} aria-pressed="${on}" aria-label="${esc(text)} ${on ? 'erledigt' : 'abhaken'}">${on ? '✓' : ''}</button><span class="schritt-text ${on ? 'erledigt' : ''}">${esc(text)}</span></li>`;
+  const pencil = `<button type="button" class="dlg-zu dlg-stift" data-a="habit-edit" aria-label="${edit ? 'Bearbeiten beenden' : 'Bearbeiten'}" aria-pressed="${!!edit}">${edit ? '✓' : '<svg class="strich" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z M14 7l3 3"/></svg>'}</button>`;
+  let body = day === t ? '' : `<p class="leise klein" style="margin-bottom:6px">Für ${esc(D.fmtDay(day, { weekday: 'long' }))}</p>`;
+  if (edit) {
+    body += `${subs.length ? `<ul class="schritt-liste">${subs.map((s) => `<li><input class="eingabe" data-sub-f data-id="${esc(s.id)}" value="${esc(s.text)}" maxlength="80" aria-label="Unterpunkt"><button type="button" class="dlg-zu" data-a="sub-del" data-id="${esc(s.id)}" aria-label="${esc(s.text)} löschen">×</button></li>`).join('')}</ul>` : ''}
+      <form class="formular" data-form="sub-add" style="margin-top:8px"><div style="display:flex;gap:8px"><input class="eingabe" name="text" maxlength="80" placeholder="Neuer Unterpunkt" autocomplete="off" aria-label="Neuer Unterpunkt"><button class="knopf" type="submit">+</button></div></form>`;
+  } else if (subs.length) {
+    body += `<ul class="schritt-liste">${subs.map((s) => row(`data-a="sub-toggle" data-id="${esc(s.id)}"`, M.subDone(state, g, day, s.id), s.text)).join('')}</ul>`;
+  } else {
+    body += `<ul class="schritt-liste">${row(`data-a="habit" data-id="${esc(g.id)}" data-day="${day}"`, done, name)}</ul><p class="leise klein" style="margin-top:8px">Noch keine Unterpunkte. Tipp oben auf den Stift, um welche anzulegen.</p>`;
+  }
+  return dlgFrame(name, body, pencil);
 }
 
 const sel = (cur, val) => (cur === val ? 'selected' : '');
@@ -801,6 +830,7 @@ export function goalDialog(ctx, goalId) {
     </div>
     ${freq ? `<label class="feld">Frage beim Check<input data-goal-f="question" data-id="${g.id}" value="${esc(g.question || '')}" maxlength="120"></label>` : ''}
     ${g.kind === 'gewohnheit' || g.kind === 'menge' ? `<label class="feld">Kurzname auf der Kachel<input data-goal-f="habitLabel" data-id="${g.id}" value="${esc(g.habitLabel || '')}" maxlength="30" placeholder="${g.kind === 'menge' ? 'z. B. Laufen' : ''}"></label>` : ''}
+    ${g.kind === 'gewohnheit' ? `<button type="button" class="link klein" data-a="habit-open" data-edit="1" data-id="${esc(g.id)}" data-day="${t}">Unterpunkte bearbeiten (${M.habitSubs(g).length})</button>` : ''}
     ${g.kind === 'menge' ? `<div class="zweispaltig">
       <label class="feld">Ziel fürs Jahr<input data-goal-f="target" data-id="${g.id}" value="${g.target ? esc(S.fmtAmount(g.target).replace(/\./g, '')) : ''}" inputmode="decimal" placeholder="z. B. 500"></label>
       <label class="feld">Einheit<input data-goal-f="unit" data-id="${g.id}" value="${esc(g.unit || '')}" maxlength="12" placeholder="z. B. km"></label></div>` : ''}

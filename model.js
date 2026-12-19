@@ -155,8 +155,34 @@ export function habitDone(state, goalId, day) {
 }
 export function toggleHabit(state, goalId, day) {
   const done = !habitDone(state, goalId, day);
-  upsert(state, 'habitLog', `${goalId}|${day}`, { goalId, day, done });
+  upsert(state, 'habitLog', `${goalId}|${day}`, { goalId, day, done, subs: null });
   return done;
+}
+// Unterpunkte (z. B. einer Routine) liegen am Ziel, die Haken des Tages im habitLog.
+// done heißt: alle Unterpunkte sind abgehakt. Serien und Auswertungen brauchen deshalb nur done.
+export function habitSubs(g) { return (g && g.subs) || []; }
+export function hasHabitDialog(g) { return habitSubs(g).length > 0 || /routine/i.test(g.habitLabel || g.title || ''); }
+export function subDone(state, g, day, subId) {
+  const e = get(state, 'habitLog', `${g.id}|${day}`);
+  if (!e) return false;
+  return Array.isArray(e.subs) ? e.subs.includes(subId) : !!e.done; // ohne Unterpunkte abgehakt: alles gilt als erledigt
+}
+export function toggleSub(state, g, day, subId) {
+  const ticked = habitSubs(g).map((s) => s.id).filter((id) => subDone(state, g, day, id) !== (id === subId));
+  const done = ticked.length === habitSubs(g).length;
+  upsert(state, 'habitLog', `${g.id}|${day}`, { goalId: g.id, day, done, subs: ticked });
+  return done;
+}
+// Unterpunkte ändern. Nur der heutige Tag wird neu bewertet, vergangene bleiben, wie sie waren.
+export function setHabitSubs(state, goalId, subs, t) {
+  const before = get(state, 'goals', goalId);
+  if (!before) return;
+  const ticked = habitSubs(before).filter((s) => subDone(state, before, t, s.id)).map((s) => s.id);
+  upsert(state, 'goals', goalId, { subs });
+  const e = get(state, 'habitLog', `${goalId}|${t}`);
+  if (!e || !subs.length || !habitSubs(before).length) return;
+  const left = subs.map((s) => s.id).filter((id) => ticked.includes(id));
+  upsert(state, 'habitLog', `${goalId}|${t}`, { done: left.length === subs.length, subs: left });
 }
 
 // ---------- Training ----------

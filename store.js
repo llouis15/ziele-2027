@@ -161,6 +161,10 @@ export function validateState(data) {
         if (e[k] != null && typeof e[k] !== 'string') return `Text in ${name} ist beschädigt.`;
       }
       if (e.quarters != null && (!Array.isArray(e.quarters) || !e.quarters.every((q) => [1, 2, 3, 4].includes(q)))) return 'Quartalsangabe ist beschädigt.';
+      if (e.subs != null) {
+        const okSub = (x) => (name === 'goals' ? x && ID_RE.test(String(x.id)) && typeof x.text === 'string' : ID_RE.test(String(x)));
+        if (!Array.isArray(e.subs) || !e.subs.every(okSub)) return 'Unterpunkte sind beschädigt.';
+      }
       if (name === 'trainingPlan' && !(Number.isInteger(e.weekday) && e.weekday >= 1 && e.weekday <= 7)) return 'Trainingsplan ist beschädigt.';
       if (name === 'recurring') {
         if (!['taeglich', 'werktags', 'woche', 'monat-anfang', 'monat-ende'].includes(e.rhythm)) return 'Rhythmus einer wiederkehrenden Aufgabe ist beschädigt.';
