@@ -7,7 +7,7 @@ import { loadJSON, saveJSON } from './store.js';
 export const URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/;
 
 export function cached() {
-  return { tasks: [], doneDays: {}, brief: null, briefError: '', at: 0, error: '', ...loadJSON('notion', {}) };
+  return { tasks: [], doneDays: {}, zeitkonto: {}, brief: null, briefError: '', at: 0, error: '', ...loadJSON('notion', {}) };
 }
 function save(c) { saveJSON('notion', c); }
 
@@ -44,6 +44,15 @@ function cleanDays(obj) {
   return out;
 }
 
+// Kontostand je Woche in Minuten
+function cleanBalances(obj) {
+  const out = {};
+  for (const [w, n] of Object.entries(obj && typeof obj === 'object' ? obj : {})) {
+    if (/^\d{4}-W\d{2}$/.test(w) && Number.isFinite(n)) out[w] = n;
+  }
+  return out;
+}
+
 const BRIEF_T = ['p', 'h', 'li', 'ol', 'todo', 'quote', 'hr'];
 function cleanBrief(b) {
   if (!b || typeof b !== 'object' || typeof b.edited !== 'string' || !Array.isArray(b.blocks)) return null;
@@ -66,7 +75,7 @@ export async function refresh(url, token, today) {
   try {
     const data = await call(url, { action: 'list', token, today });
     const next = {
-      tasks: cleanTasks(data.tasks), doneDays: cleanDays(data.doneDays), at: Date.now(), error: '',
+      tasks: cleanTasks(data.tasks), doneDays: cleanDays(data.doneDays), zeitkonto: cleanBalances(data.zeitkonto), at: Date.now(), error: '',
       brief: data.briefError ? c.brief : cleanBrief(data.brief), briefError: typeof data.briefError === 'string' ? data.briefError.slice(0, 300) : '',
     };
     save(next);

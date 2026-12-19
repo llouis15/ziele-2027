@@ -14,6 +14,7 @@ import {
 import { syncWithDrive, fetchUserEmail, AuthError, NewerSchemaError } from './sync.js';
 import * as N from './notion.js';
 import * as W from './whoop.js';
+import * as P from './push.js';
 
 D.initClock();
 const testMode = isTestMode();
@@ -32,6 +33,7 @@ let tab = loadJSON('tab', 'dashboard');
 let showYesterday = false;
 let timerOpen = false; // Timer-Einstellungen im Reiter Bereiche aufgeklappt?
 let stepOpen = loadJSON('schrittOffen', false) === true; // Karte „Nächster Schritt“ aufgeklappt?
+let trainingsOpen = false; // Liste „Letzte Trainings“ im Reiter Sport aufgeklappt?
 let openGoals = (() => { const v = loadJSON('fokusOffen', []); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; })(); // im Fokus aufgeklappte Ziele
 let bingoEdit = false;
 let dialog = null; // { kind, arg }
@@ -65,16 +67,56 @@ async function refreshNotion({ quiet = true } = {}) {
   if (!token) { if (!quiet) toast('Für Notion bitte zuerst mit Google verbinden'); return; }
   notionLoading = true;
   safeRender();
+  let loaded = false;
   try {
     await N.refresh(notionUrl(), token, D.today());
+    loaded = true;
   } catch (e) {
     if (!quiet) toast(e.message);
   } finally {
     notionLoading = false;
     applyNotionDays();
+    applyZeitkonto();
     safeRender();
     renderSettingsSafely();
+    if (loaded && dialog && dialog.kind === 'brief') openDialog('brief'); // offener Brief: neuen Stand zeigen
+    openWantedBrief(loaded ? 'geladen' : 'fehler');
   }
+}
+
+// Wochen-Check zum Zeitkonto eintragen. Erst nach einem Sync, sonst könnte eine Antwort vom anderen Gerät überschrieben werden.
+let syncedOnce = false;
+function applyZeitkonto() {
+  if (!syncedOnce || !notionEnabled()) return;
+  if (M.applyBalances(state, N.cached().zeitkonto)) { persist(); scheduleSync(); }
+}
+
+// ---------- Benachrichtigung zum Morning Brief ----------
+// Wunsch merken (übersteht auch den kurzen Sprung zur Google-Anmeldung) und den Brief öffnen, sobald der heutige da ist.
+const briefWanted = () => !testMode && Date.now() - Number(loadJSON('briefWunsch', 0) || 0) < 5 * 60_000;
+function wantBrief() {
+  saveJSON('briefWunsch', Date.now());
+  briefResult = '';
+  if (tab !== 'dashboard') { tab = 'dashboard'; saveJSON('tab', tab); }
+  showYesterday = false;
+}
+// result: 'geladen' (Laden ist durch) oder 'fehler' (ging nicht): dann zeigen, was da ist. Ohne Ergebnis nur den Brief von heute.
+let briefResult = '';
+function openWantedBrief(result = '') {
+  if (!briefWanted()) return;
+  if (result) briefResult = result;
+  if (dialog && dialog.kind !== 'brief') return; // Fenster mit Eingaben offen: erst nach dem Schließen
+  const info = V.briefInfo(ctx());
+  const fresh = !!info && info.age === 0;
+  if (!fresh && !briefResult) return;
+  saveJSON('briefWunsch', 0);
+  openDialog('brief', !fresh && briefResult === 'fehler' ? 'fehler' : undefined);
+}
+async function pushAction(fn, done) {
+  const token = getToken();
+  if (!token) { toast('Bitte zuerst mit Google verbinden'); return; }
+  try { await fn(notionUrl(), token); if (done) toast(done); } catch (e) { toast(e.message); }
+  renderSettingsSafely();
 }
 
 // ---------- WHOOP ----------
@@ -167,9 +209,9 @@ function ctx() {
   const set0 = M.settings(state);
   D.setProbe(!!set0.probelauf, null, set0.probeSince);
   return {
-    state, t: D.today(), tab, sync, testMode, demo, conflicts, hasData: hasData(), openGoals, timerOpen, stepOpen,
+    state, t: D.today(), tab, sync, testMode, demo, conflicts, hasData: hasData(), openGoals, timerOpen, stepOpen, trainingsOpen,
     showYesterday, badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
-    account: account(), diag: diagnose(), notion: notionCtx(), whoop: whoopCtx(), brief: demo ? demoBrief() : notionEnabled() ? N.cached().brief : null,
+    account: account(), diag: diagnose(), notion: notionCtx(), whoop: whoopCtx(), push: testMode ? { status: 'none' } : P.status(), brief: demo ? demoBrief() : notionEnabled() ? N.cached().brief : null,
   };
 }
 
@@ -247,7 +289,7 @@ function renderDialog() {
   else if (kind === 'day') html = V.dayDialog(c, arg);
   else if (kind === 'amount') html = V.amountDialog(c, arg.id, arg.day, arg.run);
   else if (kind === 'probe') html = V.probeDialog(c);
-  else if (kind === 'brief') html = V.briefDialog(c);
+  else if (kind === 'brief') html = V.briefDialog(c, arg === 'fehler');
   else if (kind === 'html') html = arg;
   const box = $('dlgInhalt');
   const scroll = $('dlg').scrollTop;
@@ -335,14 +377,25 @@ function mayRedirectNow() {
   return !dialog && !T.timerState().running;
 }
 
+// Solange die Seite von Google noch lädt, läuft die App hier weiter. Dann nichts mehr anfangen.
+let redirecting = false;
+function silentSignIn() {
+  redirecting = true;
+  setTimeout(() => { redirecting = false; runSync(); }, 15_000); // Sprung hat nicht geklappt
+  setSync('Anmeldung …');
+  startSignIn({ silent: true });
+}
+
 async function runSync({ allowRedirect = false } = {}) {
   if (testMode) { setSync(testLabel, 'warn'); return; }
+  if (redirecting) return;
   if (syncing) { syncAgain = true; return; }
   if (!hasClientId()) { setSync('Client-ID fehlt', 'warn'); return; }
-  if (!navigator.onLine) { setSync('Offline', 'warn'); return; }
+  if (!navigator.onLine) { setSync('Offline', 'warn'); openWantedBrief('fehler'); return; }
   if (!getToken()) {
-    if (allowRedirect && mayRedirectNow() && maySilentRenew()) { setSync('Anmeldung …'); startSignIn({ silent: true }); return; }
+    if ((allowRedirect || briefWanted()) && mayRedirectNow() && maySilentRenew()) { silentSignIn(); return; }
     setSync(account() ? 'Anmeldung nötig' : 'Nicht verbunden', 'warn');
+    if (briefWanted() && !dialog) toast('Bitte einmal mit Google verbinden, dann öffnet sich der Brief'); // der Wunsch bleibt bestehen
     return;
   }
   syncing = true;
@@ -372,7 +425,10 @@ async function runSync({ allowRedirect = false } = {}) {
     setSync(`Sync ✓ ${new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`, 'ok');
     if (changedMeanwhile) syncAgain = true;
     applyNotionDays();
-    if (notionEnabled() && Date.now() - N.cached().at > 5 * 60_000) refreshNotion();
+    syncedOnce = true;
+    applyZeitkonto();
+    if (notionEnabled() && (briefWanted() || Date.now() - N.cached().at > 5 * 60_000)) refreshNotion();
+    if (notionEnabled()) P.keepAlive(notionUrl(), getToken()).catch((e) => console.warn('Push', e));
     if (JSON.stringify(state.collections) !== before) {
       safeRender();
       // Offene Dialoge mit Eingaben nicht neu zeichnen (Getipptes ginge verloren).
@@ -388,6 +444,11 @@ async function runSync({ allowRedirect = false } = {}) {
     syncing = false;
     renderSettingsSafely();
     whoopIfDue(); // auch wenn Drive gerade hakt
+    if (briefWanted() && !notionLoading) {
+      if (!getToken()) syncAgain = true; // Schlüssel ist gerade abgelaufen: neu anmelden, dann öffnen
+      else if (notionEnabled() && !briefResult) refreshNotion(); // Drive hakt, der Brief kommt trotzdem
+      else openWantedBrief('fehler');
+    }
     if (syncAgain) scheduleSync(500);
   }
 }
@@ -437,7 +498,7 @@ async function readImport(file) {
 const actions = {
   'settings': () => { openDialog('settings'); runSync({ allowRedirect: false }); },
   'dlg-close': () => closeDialog(),
-  'login': () => { try { startSignIn({ silent: false }); } catch (e) { toast(e.message); } },
+  'login': () => { if (briefWanted()) saveJSON('briefWunsch', Date.now()); try { startSignIn({ silent: false }); } catch (e) { toast(e.message); } },
   'logout': () => { signOut(); N.clear(); W.clear(); applyNotionDays(); setSync('Nicht verbunden', 'warn'); render(); renderDialog(); },
   'sync-now': () => runSync(),
   'export': () => exportData(),
@@ -469,6 +530,10 @@ const actions = {
   'heat-day': (el) => openDialog('day', el.dataset.day),
   'probe-info': () => openDialog('probe'),
   'brief': () => openDialog('brief'),
+  'trainings-open': () => { trainingsOpen = !trainingsOpen; render(); pop('.trainings', 'auf'); },
+  'push-on': () => pushAction(P.enable, 'Benachrichtigung eingeschaltet'),
+  'push-off': () => pushAction(P.disable, 'Benachrichtigung ausgeschaltet'),
+  'push-test': () => pushAction(P.test, 'Test ist unterwegs'),
   'timer-open': () => { timerOpen = !timerOpen; render(); pop('.timer-mehr', 'auf'); },
   'step-card': () => { stepOpen = !stepOpen; saveJSON('schrittOffen', stepOpen); render(); pop('.schritt-karte', 'auf'); },
   'goal-steps': (el) => {
@@ -852,7 +917,11 @@ function bindEvents() {
     if (el.matches('[data-goal-f],[data-goal-q],[data-step-f],[data-rec-f],[data-plan-f],[data-f],[data-notion-url]')) onFieldChange(el);
   });
   // „close“ kommt verzögert: Ist inzwischen schon der nächste Dialog offen, gehört das Ereignis noch zum alten.
-  $('dlg').addEventListener('close', () => { if (!$('dlg').open) dialog = null; });
+  $('dlg').addEventListener('close', () => {
+    if ($('dlg').open) return;
+    dialog = null;
+    if (briefWanted()) { if (getToken()) openWantedBrief(); else runSync({ allowRedirect: true }); }
+  });
   $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) closeDialog(); }); // Klick auf den Hintergrund
   $('importFile').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) readImport(f); });
 
@@ -897,6 +966,15 @@ function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
+  navigator.serviceWorker.addEventListener('message', (e) => { // Tipp auf die Benachrichtigung, App war schon offen
+    if (testMode || !e.data || e.data.typ !== 'brief') return;
+    if (dialog && ['brief', 'day'].includes(dialog.kind)) closeDialog(); // reine Anzeige, z. B. der Brief von gestern
+    wantBrief();
+    render();
+    if (dialog) toast('Der Morning Brief öffnet sich, sobald du dieses Fenster schließt');
+    if (getToken()) openWantedBrief();
+    runSync({ allowRedirect: true });
+  });
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (hadController) $('updateBanner').hidden = false;
   });
@@ -910,13 +988,17 @@ function init() {
       ? 'Google hat keinen Drive-Zugriff erlaubt. Bitte neu anmelden und das Häkchen für den App-Ordner setzen.'
       : r.silent ? `Automatische Anmeldung nicht möglich (${r.error}). Bitte einmal „Mit Google verbinden“ tippen.` : `Anmeldung abgebrochen (${r.error})`;
   }
+  if (!testMode && new URLSearchParams(location.search).has('brief')) { // aus der Benachrichtigung geöffnet
+    wantBrief();
+    history.replaceState(null, '', location.pathname);
+  }
   bindEvents();
   initTimer();
   applyNotionDays();
   entry();
   render();
   if (testMode) setSync(testLabel, 'warn');
-  else runSync({ allowRedirect: true });
+  else { if (getToken()) openWantedBrief(); runSync({ allowRedirect: true }); }
   if (r && r.error === 'scope') toast('Drive-Zugriff fehlt – bitte neu anmelden und das Häkchen setzen');
   else if (r && !r.ok && !r.silent) toast('Anmeldung abgebrochen');
   registerServiceWorker();

@@ -2,12 +2,12 @@
 // Strategie: zuerst Netz (immer aktuell), bei Funkloch nach 3 s der gespeicherte Stand.
 // Google-Anmeldung und Drive-API werden nie zwischengespeichert.
 
-const VERSION = 'v1.10.0';
+const VERSION = 'v1.11.0';
 const CACHE = `ziele2027-${VERSION}`;
 const FONT_CACHE = 'ziele2027-fonts';
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './auth.js', './sync.js', './store.js', './config.js',
-  './dates.js', './model.js', './stats.js', './timer.js', './views.js', './brief.js', './notion.js', './whoop.js', './demo.js', './datenschutz.html',
+  './dates.js', './model.js', './stats.js', './timer.js', './views.js', './brief.js', './notion.js', './whoop.js', './push.js', './demo.js', './datenschutz.html',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 
@@ -75,5 +75,26 @@ self.addEventListener('fetch', (event) => {
       }
       throw e;
     }
+  })());
+});
+
+// ---------- Benachrichtigung zum Morning Brief ----------
+// Die Nachricht kommt ohne Inhalt an. Jede muss sofort sichtbar werden, sonst entzieht das iPhone die Erlaubnis.
+self.addEventListener('push', (event) => {
+  event.waitUntil(self.registration.showNotification('Dein Morning Brief ist da', {
+    body: 'Antippen öffnet ihn in der Ziele-App.', icon: './icons/icon-192.png', tag: 'brief',
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    // Demo und Testmodus nicht anfassen
+    const open = all.find((c) => { const u = new URL(c.url); return u.href.startsWith(self.registration.scope) && !/[?&](demo|testdatum)/.test(u.search) && !u.pathname.endsWith('datenschutz.html'); });
+    if (open) {
+      try { await open.focus(); open.postMessage({ typ: 'brief' }); return; } catch (e) { /* dann neu öffnen */ }
+    }
+    await self.clients.openWindow('./?brief');
   })());
 });

@@ -1,5 +1,5 @@
 /**
- * Brücke für Ziele 2027: Notion-Aufgaben, Morning Brief und WHOOP
+ * Brücke für Ziele 2027: Notion-Aufgaben, Morning Brief mit Benachrichtigung und WHOOP
  * Läuft als Google Apps Script im eigenen Google-Konto. Die Web-App schickt ihren Google-Zugangsschlüssel mit;
  * das Skript prüft, dass er zu dieser App und zum erlaubten Konto gehört, und spricht erst dann mit Notion oder WHOOP.
  *
@@ -10,7 +10,10 @@
  *   BRIEF_PAGE_ID  = (optional) ID der Notion-Seite, auf die der Morning Brief jeden Morgen geschrieben wird
  *   WHOOP_CLIENT_ID, WHOOP_CLIENT_SECRET = (optional) aus developer-dashboard.whoop.com (nur hier, nirgends sonst)
  *   WHOOP_TOKENS   = legt das Skript nach dem Verbinden selbst an, nicht anfassen
- * Bereitstellen: Bereitstellen → Neue Bereitstellung → Typ „Web-App“, Ausführen als „Ich“, Zugriff „Jeder“.
+ *   PUSH_KEY, PUSH_SUBS, PUSH_TIMER, PUSH_SENT, ZEITKONTO = legt das Skript selbst an, nicht anfassen
+ * Benachrichtigung: einmal oben die Funktion „einrichten“ auswählen und ausführen. Sie legt den Zeitplan für „morgens“ an.
+ * Nach jeder Änderung am Code: speichern, dann Bereitstellen → Bereitstellungen verwalten → Stift → Version „Neue Version“. So bleibt die Adresse gleich.
+ * Erstes Bereitstellen: Bereitstellen → Neue Bereitstellung → Typ „Web-App“, Ausführen als „Ich“, Zugriff „Jeder“.
  * Hinweis: „Jeder“ heißt nur, dass Anfragen ankommen dürfen. Ohne gültigen Schlüssel der eigenen App passiert nichts.
  */
 
@@ -30,6 +33,10 @@ function doPost(e) {
     else if (req.action === 'whoop') out = whoopData_();
     else if (req.action === 'whoop-connect') out = whoopConnect_(req.self);
     else if (req.action === 'whoop-disconnect') out = whoopDisconnect_();
+    else if (req.action === 'push-key') out = { ok: true, key: pushKey_().pub };
+    else if (req.action === 'push-on') out = pushOn_(req);
+    else if (req.action === 'push-off') out = pushOff_(req.endpoint);
+    else if (req.action === 'push-test') out = pushTest_(req.endpoint);
     else throw new Error('Unbekannte Aktion');
   } catch (err) {
     out = { ok: false, error: String((err && err.message) || err) };
@@ -141,7 +148,8 @@ function listTasks_(today) {
     if (DAY_RE.test(d)) doneDays[d] = (doneDays[d] || 0) + 1;
   });
   const out = { ok: true, tasks: tasks, doneDays: doneDays };
-  try { out.brief = readBrief_(); } catch (err) { out.briefError = String((err && err.message) || err); }
+  try { out.brief = readBrief_(); noteBalance_(out.brief); } catch (err) { out.briefError = String((err && err.message) || err); }
+  out.zeitkonto = JSON.parse(PropertiesService.getScriptProperties().getProperty('ZEITKONTO') || '{}');
   return out;
 }
 
@@ -180,6 +188,39 @@ function readBrief_() {
     cursor = data.next_cursor;
   }
   return { edited: page.last_edited_time || '', blocks: blocks };
+}
+
+// Montags steht im Brief der Kontostand des Zeitkontos. Hier merken, weil die Seite am Dienstag schon überschrieben ist.
+function noteBalance_(brief) {
+  if (!brief || !brief.edited) return;
+  let inside = false; let min = null;
+  brief.blocks.forEach(function (b) {
+    const text = b.r.map(function (r) { return r.x; }).join('').trim();
+    if (b.t === 'h') inside = /^zeitkonto/i.test(text);
+    else if (inside && min === null) {
+      const m = /^Kontostand\s*:\s*([+\-−–]?)\s*(\d{1,3}):(\d{2})/i.exec(text);
+      if (m) min = (m[1] && m[1] !== '+' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]));
+    }
+  });
+  if (min === null) return;
+  const week = weekBefore_(berlin_(new Date(brief.edited), 'yyyy-MM-dd'));
+  const props = PropertiesService.getScriptProperties();
+  const all = JSON.parse(props.getProperty('ZEITKONTO') || '{}');
+  if (all[week] === min) return;
+  all[week] = min;
+  Object.keys(all).sort().slice(0, -60).forEach(function (k) { delete all[k]; });
+  props.setProperty('ZEITKONTO', JSON.stringify(all));
+}
+
+function berlin_(date, format) { return Utilities.formatDate(date, 'Europe/Berlin', format); }
+
+// ISO-Woche vor der Woche eines Tages, z. B. „2026-12-21“ → „2026-W51“
+function weekBefore_(day) {
+  const d = new Date(day + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) - 4); // Donnerstag der Vorwoche
+  const y = d.getUTCFullYear();
+  const n = Math.floor((d.getTime() - Date.UTC(y, 0, 1, 12)) / 86400000 / 7) + 1;
+  return y + '-W' + ('0' + n).slice(-2);
 }
 
 const STATUSES = ['Inbox', 'Offen', 'PAUSED', 'In Arbeit'];
@@ -236,7 +277,7 @@ function whoopCallback_(p) {
     if (!self) throw new Error('Die Anmeldung ist abgelaufen. Bitte in der App noch einmal auf „Mit WHOOP verbinden“ tippen.');
     cache.remove(key);
     if (p.error || !p.code) throw new Error('WHOOP hat den Zugriff nicht erlaubt.');
-    const lock = whoopLock_();
+    const lock = lock_();
     try { whoopToken_({ grant_type: 'authorization_code', code: p.code, redirect_uri: self }); } finally { lock.releaseLock(); }
   } catch (err) {
     text = String((err && err.message) || err);
@@ -247,7 +288,7 @@ function whoopCallback_(p) {
     .setTitle('Ziele 2027').addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
-function whoopLock_() {
+function lock_() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) throw new Error('Die Brücke ist gerade beschäftigt. Bitte gleich noch einmal.');
   return lock;
@@ -285,7 +326,7 @@ function whoopAccess_(stale) {
   let t = read();
   if (!t) return null;
   if (good(t)) return t.access;
-  const lock = whoopLock_();
+  const lock = lock_();
   try {
     t = read(); // ein zweites Gerät kann inzwischen erneuert haben
     if (!t) return null;
@@ -301,7 +342,7 @@ function whoopData_() {
   let access = whoopAccess_();
   if (!access) return { ok: true, connected: false };
   const since = encodeURIComponent(new Date(Date.now() - 30 * 86400000).toISOString());
-  const paths = ['recovery?limit=3', 'activity/sleep?limit=5', 'cycle?limit=1', 'activity/workout?limit=25&start=' + since];
+  const paths = ['recovery?limit=16', 'activity/sleep?limit=25', 'cycle?limit=10', 'activity/workout?limit=25&start=' + since];
   const load = function () {
     try {
       return UrlFetchApp.fetchAll(paths.map(function (p) {
@@ -322,23 +363,28 @@ function whoopData_() {
   }
   const rec = res.map(function (r) { return r.getResponseCode() === 200 ? JSON.parse(r.getContentText()).records || [] : []; });
   return {
-    ok: true, connected: true, partial: bad.length > 0,
+    ok: true, v: 2, connected: true, partial: bad.length > 0,
     recoveries: rec[0].map(function (r) {
       const s = r.score || {};
-      return { sleepId: r.sleep_id, state: r.score_state, score: s.recovery_score, hrv: s.hrv_rmssd_milli, rhr: s.resting_heart_rate };
+      return { sleepId: r.sleep_id, cycleId: r.cycle_id, state: r.score_state, score: s.recovery_score, hrv: s.hrv_rmssd_milli, rhr: s.resting_heart_rate };
     }),
     sleeps: rec[1].map(function (r) {
       const s = r.score || {};
       const g = s.stage_summary || {};
+      const n = s.sleep_needed || {};
       return {
         id: r.id, start: r.start, end: r.end, tz: r.timezone_offset, nap: !!r.nap, state: r.score_state, perf: s.sleep_performance_percentage,
         asleep: (g.total_light_sleep_time_milli || 0) + (g.total_slow_wave_sleep_time_milli || 0) + (g.total_rem_sleep_time_milli || 0),
+        deep: (g.total_slow_wave_sleep_time_milli || 0) + (g.total_rem_sleep_time_milli || 0),
+        need: (n.baseline_milli || 0) + (n.need_from_sleep_debt_milli || 0) + (n.need_from_recent_strain_milli || 0) + (n.need_from_recent_nap_milli || 0),
       };
     }),
+    cycles: rec[2].map(function (r) { return { id: r.id, start: r.start, tz: r.timezone_offset, state: r.score_state, strain: (r.score || {}).strain }; }),
     cycle: rec[2][0] ? { start: rec[2][0].start, end: rec[2][0].end || '', state: rec[2][0].score_state, strain: (rec[2][0].score || {}).strain } : null,
     workouts: rec[3].map(function (r) {
       const s = r.score || {};
-      return { id: r.id, start: r.start, end: r.end, tz: r.timezone_offset, sport: r.sport_name, state: r.score_state, strain: s.strain, hr: s.average_heart_rate, meter: s.distance_meter };
+      const z = s.zone_durations;
+      return { id: r.id, start: r.start, end: r.end, tz: r.timezone_offset, zones: z ? [z.zone_one_milli || 0, z.zone_two_milli || 0, z.zone_three_milli || 0, z.zone_four_milli || 0, z.zone_five_milli || 0] : null, sport: r.sport_name, state: r.score_state, strain: s.strain, hr: s.average_heart_rate, meter: s.distance_meter };
     }),
   };
 }
@@ -355,3 +401,166 @@ function whoopDisconnect_() {
   PropertiesService.getScriptProperties().deleteProperty('WHOOP_TOKENS');
   return { ok: true, revoked: revoked };
 }
+
+// ---------- Benachrichtigung zum Morning Brief ----------
+// Web Push nach Standard (RFC 8030/8292): leeres Signal an die Zustelladresse des Geräts, unterschrieben mit dem eigenen Schlüssel.
+// Den Text zeigt die App selbst an. Aus dem Brief wird nichts verschickt.
+const PUSH_HOSTS = /^https:\/\/((?:[a-z0-9-]+\.)*push\.apple\.com|fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|(?:[a-z0-9-]+\.)*notify\.windows\.com)\/[^\s"'<>]{1,1500}$/;
+
+// Einmal von Hand ausführen: legt den Zeitplan an (alle 15 Minuten nachsehen)
+function einrichten() {
+  const there = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'morgens'; });
+  if (!there) ScriptApp.newTrigger('morgens').timeBased().everyMinutes(15).create();
+  PropertiesService.getScriptProperties().setProperty('PUSH_TIMER', '1');
+  console.log('Fertig. Der Zeitplan ist angelegt.');
+}
+
+// Läuft alle 15 Minuten: zwischen 7 und 12 Uhr einmal am Tag melden, sobald der Brief von heute da ist
+function morgens() {
+  const props = PropertiesService.getScriptProperties();
+  const now = new Date();
+  const today = berlin_(now, 'yyyy-MM-dd');
+  const hour = Number(berlin_(now, 'H'));
+  if (hour < 7 || hour >= 12 || props.getProperty('PUSH_SENT') === today) return;
+  let brief;
+  try { brief = readBrief_(); } catch (err) { console.log('Brief nicht lesbar: ' + err.message); return; } // beim nächsten Mal wieder
+  if (!brief || !brief.edited || berlin_(new Date(brief.edited), 'yyyy-MM-dd') !== today) return;
+  noteBalance_(brief);
+  const lock = lock_(); // damit zwei Läufe gleichzeitig nicht doppelt melden
+  try {
+    if (props.getProperty('PUSH_SENT') === today) return;
+    let again = false;
+    const left = pushSubs_().filter(function (s) {
+      if (s.d === today) return true; // dieses Gerät hat die Nachricht schon
+      const code = pushSend_(s.e).code;
+      if (code === 404 || code === 410) return false; // Gerät abgemeldet
+      if (code === 0 || code === 429 || code >= 500) again = true; else s.d = today;
+      return true;
+    });
+    props.setProperty('PUSH_SUBS', JSON.stringify(left));
+    if (!again) props.setProperty('PUSH_SENT', today); // sonst in 15 Minuten noch einmal
+  } finally { lock.releaseLock(); }
+}
+
+function pushSubs_() { return JSON.parse(PropertiesService.getScriptProperties().getProperty('PUSH_SUBS') || '[]'); }
+
+function pushChange_(fn) {
+  const lock = lock_();
+  try { PropertiesService.getScriptProperties().setProperty('PUSH_SUBS', JSON.stringify(fn(pushSubs_()).slice(-5))); } finally { lock.releaseLock(); }
+}
+
+function pushOn_(req) {
+  if (!PUSH_HOSTS.test(req.endpoint || '')) throw new Error('Unbekannter Benachrichtigungsdienst.');
+  pushChange_(function (list) {
+    const same = function (s) { return s.e === req.endpoint || s.e === req.old; };
+    const before = list.filter(same)[0] || {};
+    return list.filter(function (s) { return !same(s); }).concat({ e: req.endpoint, n: String(req.name || '').slice(0, 20), d: before.d });
+  });
+  return { ok: true, timer: PropertiesService.getScriptProperties().getProperty('PUSH_TIMER') === '1' };
+}
+
+function pushOff_(endpoint) {
+  pushChange_(function (list) { return list.filter(function (s) { return s.e !== endpoint; }); });
+  return { ok: true };
+}
+
+function pushTest_(endpoint) {
+  if (!pushSubs_().some(function (s) { return s.e === endpoint; })) throw new Error('Dieses Gerät ist nicht angemeldet. Bitte einmal aus- und wieder einschalten.');
+  const r = pushSend_(endpoint);
+  if (r.code === 404 || r.code === 410) { pushOff_(endpoint); throw new Error('Das Gerät ist abgemeldet. Bitte aus- und wieder einschalten.'); }
+  if (r.code < 200 || r.code >= 300) throw new Error('Der Benachrichtigungsdienst lehnt ab (Fehler ' + r.code + (r.reason ? ', ' + r.reason : '') + ').');
+  return { ok: true };
+}
+
+function pushSend_(endpoint) {
+  try {
+    const res = UrlFetchApp.fetch(endpoint, {
+      method: 'post', muteHttpExceptions: true,
+      headers: { TTL: '14400', Urgency: 'high', Authorization: 'vapid t=' + pushToken_(endpoint) + ', k=' + pushKey_().pub },
+    });
+    const reason = /"reason"\s*:\s*"([A-Za-z]{1,40})"/.exec(res.getContentText() || '');
+    return { code: res.getResponseCode(), reason: reason ? reason[1] : '' };
+  } catch (err) { return { code: 0, reason: '' }; }
+}
+
+// Ausweis für den Dienst: 12 Stunden gültig, 6 Stunden wiederverwendet (Apple will höchstens einen pro Stunde)
+function pushToken_(endpoint) {
+  const aud = /^https:\/\/[^\/]+/.exec(endpoint)[0];
+  const cache = CacheService.getScriptCache();
+  const key = 'push_' + aud;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const part = function (o) { return b64_(Utilities.newBlob(JSON.stringify(o)).getBytes()); };
+  const input = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: aud, exp: Math.floor(Date.now() / 1000) + 43200, sub: APP_URL });
+  const jwt = input + '.' + b64_(sign_(Utilities.newBlob(input).getBytes(), pushKey_().d));
+  cache.put(key, jwt, 21600);
+  return jwt;
+}
+
+// Schlüsselpaar des Skripts, entsteht beim ersten Einschalten und bleibt in den Script-Eigenschaften
+function pushKey_() {
+  const props = PropertiesService.getScriptProperties();
+  const read = function () { return JSON.parse(props.getProperty('PUSH_KEY') || 'null'); };
+  if (read()) return read();
+  const lock = lock_();
+  try {
+    if (read()) return read();
+    const seed = [1, 2, 3, 4].map(function () { return Utilities.getUuid(); }).join('');
+    const d = mod_(int_(sha_(Utilities.newBlob(seed + 'a').getBytes()).concat(sha_(Utilities.newBlob(seed + 'b').getBytes()))), EC.n - BigInt(1)) + BigInt(1);
+    const q = times_(d, EC.g);
+    const k = { d: hex_(d), pub: b64_([4].concat(bytes_(q[0]), bytes_(q[1]))) };
+    props.setProperty('PUSH_KEY', JSON.stringify(k));
+    return k;
+  } finally { lock.releaseLock(); }
+}
+
+// ---------- Unterschrift ES256 (Kurve P-256); Apps Script bringt dafür nichts mit ----------
+const EC = {
+  p: BigInt('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff'),
+  n: BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
+  g: [BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'), BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')],
+};
+function mod_(a, m) { const r = a % m; return r < BigInt(0) ? r + m : r; }
+function inverse_(a, m) {
+  let r0 = m; let r1 = mod_(a, m); let t0 = BigInt(0); let t1 = BigInt(1);
+  while (r1 > BigInt(0)) { const q = r0 / r1; [r0, r1] = [r1, r0 - q * r1]; [t0, t1] = [t1, t0 - q * t1]; }
+  return mod_(t0, m);
+}
+function plus_(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const p = EC.p;
+  if (a[0] === b[0] && a[1] !== b[1]) return null;
+  const s = a[0] === b[0]
+    ? mod_((BigInt(3) * a[0] * a[0] - BigInt(3)) * inverse_(BigInt(2) * a[1], p), p)
+    : mod_((b[1] - a[1]) * inverse_(b[0] - a[0], p), p);
+  const x = mod_(s * s - a[0] - b[0], p);
+  return [x, mod_(s * (a[0] - x) - a[1], p)];
+}
+function times_(k, point) {
+  let out = null; let add = point;
+  for (let n = k; n > BigInt(0); n = n / BigInt(2)) { if (n % BigInt(2) === BigInt(1)) out = plus_(out, add); add = plus_(add, add); }
+  return out;
+}
+// Die Einmalzahl k hängt fest an Schlüssel und Text, deshalb kann sie sich nie für einen anderen Text wiederholen
+function sign_(message, dHex) {
+  const d = BigInt('0x' + dHex);
+  const hash = sha_(message);
+  const z = int_(hash);
+  const one = BigInt(1);
+  for (let i = 0; i < 100; i++) {
+    const mac = function (x) { return Utilities.computeHmacSha256Signature(signed_(hash.concat([i, x])), signed_(bytes_(d))).map(unsigned_); };
+    const k = mod_(int_(mac(0).concat(mac(1))), EC.n - one) + one;
+    const r = mod_(times_(k, EC.g)[0], EC.n);
+    const s = mod_(inverse_(k, EC.n) * (z + r * d), EC.n);
+    if (r > BigInt(0) && s > BigInt(0)) return bytes_(r).concat(bytes_(s));
+  }
+  throw new Error('Unterschrift nicht möglich.');
+}
+function unsigned_(b) { return (b + 256) % 256; }
+function signed_(list) { return list.map(function (b) { return b > 127 ? b - 256 : b; }); } // Apps Script rechnet mit −128 bis 127
+function sha_(message) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, signed_(message)).map(unsigned_); }
+function hex_(n) { return ('0'.repeat(64) + n.toString(16)).slice(-64); }
+function bytes_(n) { return hex_(n).match(/../g).map(function (h) { return parseInt(h, 16); }); }
+function int_(list) { return BigInt('0x' + list.map(function (b) { return ('0' + b.toString(16)).slice(-2); }).join('')); }
+function b64_(list) { return Utilities.base64EncodeWebSafe(signed_(list)).replace(/=+$/, ''); }

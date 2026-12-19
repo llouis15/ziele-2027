@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as W from '../whoop.js';
 import * as M from '../model.js';
+import { demoWhoop } from '../demo.js';
 import { emptyState, merge, validateState } from '../store.js';
 
 export async function runWhoopTests(ok) {
@@ -28,10 +29,10 @@ export async function runWhoopTests(ok) {
     if (o.method === 'delete') return reply(204, '');
     if (apiCode !== 200) return reply(apiCode, {});
     if (o.headers.Authorization !== `Bearer ${validAccess}`) return reply(401, {});
-    if (url.includes('recovery')) return reply(200, { records: [{ sleep_id: 's1', score_state: 'SCORED', score: { recovery_score: 71, hrv_rmssd_milli: 62.4, resting_heart_rate: 51 } }] });
-    if (url.includes('sleep')) return reply(200, { records: [{ id: 's1', start: '2027-06-15T21:00:00Z', end: '2027-06-16T04:30:00Z', timezone_offset: '+02:00', nap: false, score_state: 'SCORED', score: { sleep_performance_percentage: 84, stage_summary: { total_light_sleep_time_milli: 1e7, total_slow_wave_sleep_time_milli: 6e6, total_rem_sleep_time_milli: 8e6 } } }] });
-    if (url.includes('cycle')) return reply(200, { records: [{ start: '2027-06-15T21:00:00Z', score_state: 'SCORED', score: { strain: 8.2 } }] });
-    return reply(200, { records: [{ id: 'w1', start: '2027-06-15T16:00:00Z', end: '2027-06-15T16:35:00Z', timezone_offset: '+02:00', sport_name: 'running', score_state: 'SCORED', score: { strain: 10.1, average_heart_rate: 150, distance_meter: 6210 } }] });
+    if (url.includes('recovery')) return reply(200, { records: [{ sleep_id: 's1', cycle_id: 93845, score_state: 'SCORED', score: { recovery_score: 71, hrv_rmssd_milli: 62.4, resting_heart_rate: 51 } }] });
+    if (url.includes('sleep')) return reply(200, { records: [{ id: 's1', start: '2027-06-15T21:00:00Z', end: '2027-06-16T04:30:00Z', timezone_offset: '+02:00', nap: false, score_state: 'SCORED', score: { sleep_performance_percentage: 84, stage_summary: { total_light_sleep_time_milli: 1e7, total_slow_wave_sleep_time_milli: 6e6, total_rem_sleep_time_milli: 8e6 }, sleep_needed: { baseline_milli: 27e6, need_from_sleep_debt_milli: 1e6, need_from_recent_strain_milli: 5e5, need_from_recent_nap_milli: -5e5 } } }] });
+    if (url.includes('cycle')) return reply(200, { records: [{ id: 93845, start: '2027-06-15T21:00:00Z', timezone_offset: '+02:00', score_state: 'SCORED', score: { strain: 8.2 } }] });
+    return reply(200, { records: [{ id: 'w1', start: '2027-06-15T16:00:00Z', end: '2027-06-15T16:35:00Z', timezone_offset: '+02:00', sport_name: 'running', score_state: 'SCORED', score: { strain: 10.1, average_heart_rate: 150, distance_meter: 6210, zone_durations: { zone_zero_milli: 60000, zone_one_milli: 120000, zone_two_milli: 600000, zone_three_milli: 900000, zone_four_milli: 360000, zone_five_milli: 60000 } } }] });
   };
   const env = vm.createContext({
     console, JSON, Date, encodeURIComponent,
@@ -85,6 +86,19 @@ export async function runWhoopTests(ok) {
   const T = '2027-06-16';
   const v = W.todayView(d, T, 9);
   ok(v.status === 'da' && v.recovery === 71 && v.sleep === 84 && v.asleep === 2.4e7 && v.strain === 8.2, 'WHOOP: Werte für heute');
+  ok(v.need === 28e6 && v.deep === 14e6, 'WHOOP: Schlafbedarf und Tief-/REM-Schlaf');
+  const wk = W.weekView(d, T);
+  ok(wk.length === 7 && wk[6].day === T && wk[6].recovery === 71 && wk[6].asleep === 2.4e7 && wk[6].strain === 8.2 && wk[5].recovery === null && wk[5].strain === null, 'WHOOP: Wochenverlauf ordnet dem richtigen Tag zu');
+  const late = W.clean({ ...raw, cycles: [{ id: 5, start: '2027-06-14T23:30:00Z', tz: '+02:00', state: 'SCORED', strain: 4 }], recoveries: [] });
+  ok(W.weekView(late, T)[5].strain === 4, 'WHOOP: Tag ohne Erholung zählt trotz Einschlafen nach Mitternacht richtig');
+  const z = W.zoneSums(d, '2027-06-10', T);
+  ok(z.total === 2_040_000 && z.zones[1] === 600_000 && z.count === 1, 'WHOOP: Zeit je Zone ohne Zone 0');
+  ok(W.zoneSums(d, '2027-06-16', T).total === 0, 'WHOOP: Zonen nur im Zeitraum');
+  ok(W.averages(d, T).hrv === null && W.averages(null, T).rhr === null, 'WHOOP: Schnitt erst ab 5 Werten');
+  const many = W.clean(demoWhoop());
+  ok(many.full && Math.round(W.averages(many, T).hrv) === 53 && W.weekView(many, T).every((x) => x.recovery != null && x.strain != null), 'WHOOP: Schnitt und Woche mit Verlauf');
+  const oldScript = W.clean({ ...raw, v: undefined, cycles: undefined, workouts: raw.workouts.map(({ zones, ...x }) => x) });
+  ok(!oldScript.full && oldScript.workouts[0].zones === null && W.todayView(oldScript, T, 9).recovery === 71, 'WHOOP: altes Skript funktioniert weiter');
   ok(W.todayView(d, '2027-06-17', 7).status === 'wartet' && W.todayView(d, '2027-06-17', 7).strain === null, 'WHOOP: neuer Tag ohne Schlaf → wird berechnet, keine alten Werte');
   ok(W.todayView(d, '2027-06-17', 15).status === 'fehlt', 'WHOOP: nachmittags ohne Schlaf → nichts erfasst');
   const pend = W.clean({ ...raw, recoveries: [{ sleepId: 's1', state: 'PENDING_SCORE' }] });

@@ -396,16 +396,41 @@ export function periodOpensOn(period) {
   return addDays(lastDayOfMonth(period), -4); // letzte 5 Tage des Monats
 }
 
-// Fällige, noch offene Checks (inkl. verpasster), für die Karte "Heute".
+// Der Wochen-Check zum Zeitkonto beantwortet sich selbst: Die Brücke liest den Kontostand montags aus dem Morning Brief.
+export function isAutoCheck(state, g) {
+  return g.kind === 'wochencheck' && !g.placeholder && !!settings(state).notionUrl && /zeitkonto/i.test(`${g.title} ${g.question || ''}`);
+}
+// balances: { '2026-W51': Minuten }. Gibt die Zahl der Änderungen zurück.
+// Automatische Einträge tragen den Zeitstempel 0: Eine eigene Antwort (auch eine zurückgenommene) gewinnt dadurch immer, auch vom anderen Gerät.
+export function applyBalances(state, balances) {
+  let n = 0;
+  for (const g of goals(state)) {
+    if (!isAutoCheck(state, g)) continue;
+    for (const p of checkPeriods(g)) {
+      if (!Number.isFinite(balances[p])) continue;
+      const value = balances[p] >= 0 ? 'ja' : 'nein';
+      const there = (state.collections.checks || {})[checkId(g.id, p)];
+      if (there && (there.updatedAt !== 0 || there.value === value)) continue;
+      setCheck(state, g.id, p, value, addDays(weekMonday(p), 7)); // fester Tag: auf allen Geräten derselbe Eintrag
+      state.collections.checks[checkId(g.id, p)].updatedAt = 0;
+      n++;
+    }
+  }
+  return n;
+}
+
+// Fällige, noch offene Checks (inkl. verpasster), für die Karte im Reiter Bereiche.
 export function dueChecks(state, t = today()) {
   const out = [];
   // Im Probelauf: Zeiträume, die vor seinem Start schon vorbei waren, nicht nachfordern.
   const since = (get(state, 'settings', 'main') || {}).probeSince || '';
   const closes = (p) => (p.includes('-W') ? addDays(weekMonday(p), 6) : lastDayOfMonth(p));
   for (const g of goals(state)) {
-    if (g.placeholder || !checkFrequency(g)) continue;
+    if (g.placeholder || !checkFrequency(g) ) continue;
+    const auto = isAutoCheck(state, g);
     for (const p of checkPeriods(g)) {
       if (periodOpensOn(p) > t) continue;
+      if (auto && t < addDays(weekMonday(p), 8)) continue; // kommt montags von selbst; ab Dienstag doch von Hand
       if (p < String(YEAR) && since && closes(p) < since) continue;
       if (!getCheck(state, g.id, p)) out.push({ goal: g, period: p });
     }

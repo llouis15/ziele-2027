@@ -193,17 +193,29 @@ export function demoBrief() {
 
 // Erfundene WHOOP-Werte, im Format der Brücke
 export function demoWhoop() {
-  const w = (id, start, min, sport, strain, hr, meter) => ({
-    id, start: `${start}:00+02:00`, end: new Date(Date.parse(`${start}:00+02:00`) + min * 60_000).toISOString(), tz: '+02:00', sport, state: 'SCORED', strain, hr, meter,
+  const MIN = 60_000;
+  const at = (day, time) => `2027-06-${String(day).padStart(2, '0')}T${time}:00+02:00`;
+  // zones: Minuten in Zone 1 bis 5
+  const w = (id, day, time, min, sport, strain, hr, meter, zones) => ({
+    id, start: at(day, time), end: new Date(Date.parse(at(day, time)) + min * MIN).toISOString(), tz: '+02:00', sport, state: 'SCORED', strain, hr, meter, zones: zones.map((z) => z * MIN),
   });
+  // Nächte bis heute (16. Juni): Erholung, HRV, Ruhepuls, Schlaf in Prozent, geschlafene Minuten, Belastung des Tages
+  const nights = [
+    [72, 58, 54, 86, 443, 6.4], [58, 51, 56, 78, 405, 9.1], [81, 63, 52, 91, 468, 12.4], [64, 54, 55, 83, 431, 7.2], [29, 38, 61, 61, 322, 5.8], [47, 46, 57, 74, 388, 13.1],
+    [76, 60, 53, 88, 452, 8.6], [69, 56, 54, 84, 436, 14.2], [55, 49, 56, 77, 402, 10.3], [83, 64, 52, 92, 471, 12.9], [61, 53, 55, 81, 420, 6.9], [44, 45, 58, 70, 365, 11.5],
+  ];
   return {
-    recoveries: [{ sleepId: 'schlaf-1', state: 'SCORED', score: 72, hrv: 58, rhr: 54 }],
-    sleeps: [{ id: 'schlaf-1', start: '2027-06-15T22:48:00+02:00', end: '2027-06-16T06:41:00+02:00', tz: '+02:00', nap: false, state: 'SCORED', perf: 86, asleep: 26_580_000 }],
-    cycle: { start: '2027-06-15T22:48:00+02:00', end: '', state: 'SCORED', strain: 6.4 },
+    v: 2,
+    recoveries: nights.map(([score, hrv, rhr], i) => ({ sleepId: `schlaf-${i}`, cycleId: `tag-${i}`, state: 'SCORED', score, hrv, rhr })),
+    sleeps: nights.map(([, , , perf, min], i) => ({
+      id: `schlaf-${i}`, start: at(15 - i, '22:48'), end: at(16 - i, '06:41'), tz: '+02:00', nap: false, state: 'SCORED', perf, asleep: min * MIN, deep: Math.round(min * 0.44) * MIN, need: 492 * MIN,
+    })),
+    cycles: nights.map((n, i) => ({ id: `tag-${i}`, start: at(15 - i, '22:48'), tz: '+02:00', state: 'SCORED', strain: n[5] })),
+    cycle: { start: at(15, '22:48'), end: '', state: 'SCORED', strain: nights[0][5] },
     workouts: [
-      w('demo-lauf-1', '2027-06-16T07:05', 34, 'running', 9.8, 148, 5640), w('demo-2', '2027-06-14T18:30', 62, 'strength_trainer', 8.1, 112),
-      w('demo-3', '2027-06-11T19:00', 55, 'yoga', 4.2, 92), w('demo-4', '2027-06-09T18:30', 48, 'swimming', 11.3, 139, 1800),
-      w('demo-5', '2027-06-07T18:15', 66, 'strength_trainer', 8.7, 115),
+      w('demo-lauf-1', 16, '07:05', 34, 'running', 9.8, 148, 5640, [3, 9, 14, 7, 1]), w('demo-2', 14, '18:30', 62, 'strength_trainer', 8.1, 112, undefined, [28, 21, 8, 2, 0]),
+      w('demo-3', 11, '19:00', 55, 'yoga', 4.2, 92, undefined, [38, 6, 0, 0, 0]), w('demo-4', 9, '18:30', 48, 'swimming', 11.3, 139, 1800, [6, 15, 18, 8, 1]),
+      w('demo-5', 7, '18:15', 66, 'strength_trainer', 8.7, 115, undefined, [30, 23, 9, 3, 0]),
     ],
   };
 }

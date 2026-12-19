@@ -2,7 +2,7 @@
 // Die Werte liegen bewusst nur im Arbeitsspeicher: WHOOP erlaubt keine dauerhaften Kopien.
 
 import { call } from './notion.js';
-import { dayKey, DAY_START_HOUR } from './dates.js';
+import { addDays, dayKey, DAY_START_HOUR } from './dates.js';
 
 const FRESH_MS = 30 * 60_000;
 const WAIT_MS = 5 * 60_000; // solange WHOOP den Schlaf noch berechnet
@@ -33,26 +33,33 @@ export function dayOf(time, tz) {
 export function clean(d) {
   const scored = (x) => x.state === 'SCORED';
   return {
-    recoveries: arr(d.recoveries, 10).map((r) => ({
-      sleepId: idOf(r.sleepId), state: str(r.state, 20),
+    full: d.v >= 2, // das Skript liefert Verlauf und Zonen
+    recoveries: arr(d.recoveries, 25).map((r) => ({
+      sleepId: idOf(r.sleepId), cycleId: idOf(r.cycleId), state: str(r.state, 20),
       score: scored(r) ? num(r.score, 0, 100) : null, hrv: scored(r) ? num(r.hrv, 0, 1000) : null, rhr: scored(r) ? num(r.rhr, 10, 250) : null,
     })),
-    sleeps: arr(d.sleeps, 10).filter((s) => idOf(s.id) && iso(s.end)).map((s) => ({
+    sleeps: arr(d.sleeps, 25).filter((s) => idOf(s.id) && iso(s.end)).map((s) => ({
       id: idOf(s.id), day: dayOf(s.end, s.tz), nap: s.nap === true, state: str(s.state, 20),
       perf: scored(s) ? num(s.perf, 0, 100) : null, asleep: scored(s) ? num(s.asleep, 1, 86_400_000) : null,
+      need: scored(s) ? num(s.need, 1, 86_400_000) : null, deep: scored(s) ? num(s.deep, 1, 86_400_000) : null,
+    })),
+    // Ein WHOOP-Tag beginnt mit dem Einschlafen; ohne Erholungswert zählt er zum Tag, der 8 Stunden später läuft
+    cycles: arr(d.cycles, 25).filter((c) => iso(c.start)).map((c) => ({
+      id: idOf(c.id), day: dayOf(new Date(Date.parse(c.start) + 8 * 3600_000).toISOString(), c.tz), strain: scored(c) ? num(c.strain, 0, 21) : null,
     })),
     strain: d.cycle && typeof d.cycle === 'object' && !d.cycle.end && scored(d.cycle) ? num(d.cycle.strain, 0, 21) : null,
     workouts: arr(d.workouts, 25).filter((w) => idOf(w.id) && iso(w.start) && iso(w.end)).map((w) => ({
       id: idOf(w.id), day: dayOf(w.start, w.tz), min: Math.max(0, Math.round((Date.parse(w.end) - Date.parse(w.start)) / 60_000)),
       sport: str(w.sport, 60), strain: scored(w) ? num(w.strain, 0, 21) : null, hr: scored(w) ? num(w.hr, 20, 260) : null,
       km: scored(w) && num(w.meter, 100, 500_000) != null ? Math.round(w.meter / 10) / 100 : null,
+      zones: scored(w) && Array.isArray(w.zones) && w.zones.length === 5 ? w.zones.map((z) => num(z, 0, 86_400_000) || 0) : null,
     })),
   };
 }
 
 // Was gilt für heute? status: 'da' | 'wartet' (WHOOP rechnet noch) | 'fehlt' (nichts erfasst oder nicht messbar)
 export function todayView(data, t, hour) {
-  const none = { status: 'fehlt', recovery: null, hrv: null, rhr: null, sleep: null, asleep: null, strain: null };
+  const none = { status: 'fehlt', recovery: null, hrv: null, rhr: null, sleep: null, asleep: null, need: null, deep: null, strain: null };
   if (!data) return none;
   const sleep = data.sleeps.filter((s) => !s.nap && s.day === t).sort((a, b) => (b.asleep || 0) - (a.asleep || 0))[0];
   if (!sleep) return { ...none, status: hour >= 3 && hour < 13 ? 'wartet' : 'fehlt' };
@@ -62,8 +69,40 @@ export function todayView(data, t, hour) {
   return {
     status: waiting ? 'wartet' : any ? 'da' : 'fehlt',
     recovery: rec ? rec.score : null, hrv: rec ? rec.hrv : null, rhr: rec ? rec.rhr : null,
-    sleep: sleep.perf, asleep: sleep.asleep, strain: data.strain,
+    sleep: sleep.perf, asleep: sleep.asleep, need: sleep.need, deep: sleep.deep, strain: data.strain,
   };
+}
+
+// Längster Schlaf eines Tages ohne Nickerchen
+function nightOf(data, day) {
+  return data.sleeps.filter((s) => !s.nap && s.day === day).sort((a, b) => (b.asleep || 0) - (a.asleep || 0))[0] || null;
+}
+
+// Die letzten 7 Tage bis t
+export function weekView(data, t) {
+  const recDay = new Map(); // WHOOP-Tag → Kalendertag, über den zugehörigen Schlaf
+  for (const r of data.recoveries) { const s = data.sleeps.find((x) => x.id === r.sleepId); if (s && r.cycleId) recDay.set(r.cycleId, s.day); }
+  return Array.from({ length: 7 }, (_, i) => addDays(t, i - 6)).map((day) => {
+    const s = nightOf(data, day);
+    const rec = s && data.recoveries.find((r) => r.sleepId === s.id);
+    const strains = data.cycles.filter((c) => (recDay.get(c.id) || c.day) === day && c.strain != null).map((c) => c.strain);
+    return { day, recovery: rec ? rec.score : null, asleep: s ? s.asleep : null, strain: strains.length ? Math.max(...strains) : null };
+  });
+}
+
+// Schnitt der 14 Tage vor t; erst ab 5 Werten aussagekräftig
+export function averages(data, t) {
+  const from = addDays(t, -14);
+  const list = !data ? [] : data.recoveries.filter((r) => { const s = data.sleeps.find((x) => x.id === r.sleepId); return s && s.day >= from && s.day < t; });
+  const mean = (k) => { const v = list.map((r) => r[k]).filter((x) => x != null); return v.length >= 5 ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  return { hrv: mean('hrv'), rhr: mean('rhr') };
+}
+
+// Zeit je Herzfrequenzzone (1–5) in den Trainings von from bis to
+export function zoneSums(data, from, to) {
+  const list = data.workouts.filter((w) => w.zones && w.day >= from && w.day <= to);
+  const zones = [0, 1, 2, 3, 4].map((i) => list.reduce((sum, w) => sum + w.zones[i], 0));
+  return { zones, total: zones.reduce((a, b) => a + b, 0), count: list.length };
 }
 
 // connecting: Anmeldung bei WHOOP läuft, das Ergebnis soll schnell sichtbar werden
