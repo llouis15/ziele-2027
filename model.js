@@ -10,7 +10,7 @@ import {
 export const KINDS = {
   meilenstein: 'Meilenstein (Teilschritte, am Ende abhaken)',
   gewohnheit: 'Tägliche Gewohnheit (80 % der Tage)',
-  training: 'Training nach Wochenplan (80 % der geplanten)',
+  training: 'Training nach Plan (80 % der geplanten)',
   monatscheck: 'Monats-Check (Ja/Nein, 12 Monate)',
   wochencheck: 'Wochen-Check (Ja/Nein, 52 Wochen)',
   regelwerk: 'Erst Teilschritte, danach Monats-Check',
@@ -196,31 +196,88 @@ export function updatePlanEntry(state, id, weekdayNum, label, t = today()) {
 // Vor dem Probelauf Angelegtes beginnt am 1. Januar; im Probelauf gilt es schon ab 1. Dezember.
 function startOf(validFrom) { return !validFrom || validFrom === START ? yearStart() : validFrom; }
 
-export function sessionsForDay(state, day) {
+// Termine aus dem Google-Kalender (Tag → Liste), gesetzt von app.js. Sie ersetzen ab calSince den Wochenplan.
+// null: keine Brücke eingerichtet, dann gilt der Wochenplan.
+let calendar = null;
+export function setCalendar(map) { calendar = map; }
+export function calendarLoaded() { return !!calendar && Object.keys(calendar).length > 0; }
+export function calendarStart(state) {
+  if (!calendar) return '';
+  const s = get(state, 'settings', 'main');
+  return s && s.calOn === true ? s.calSince || START : '';
+}
+
+// Kalender-Trainings eines Tages mit Haken aus trainingLog (ID „kal:…|Tag“)
+export function calendarLogs(state) { // Tag → Einträge; für Auswertungen über das ganze Jahr nur einmal aufbauen
+  const m = new Map();
+  for (const l of list(state, 'trainingLog')) {
+    if (!l.id.startsWith('kal:')) continue;
+    const day = l.id.split('|')[1];
+    if (m.has(day)) m.get(day).push(l); else m.set(day, [l]);
+  }
+  return m;
+}
+function calendarSessions(state, day, withEvents, index) {
+  const logs = index.get(day) || [];
+  const events = withEvents ? calendar[day] || [] : [];
+  const free = logs.filter((l) => !events.some((e) => e.key === l.id));
+  const out = [];
+  for (const e of events) {
+    let log = logs.find((l) => l.id === e.key);
+    if (!log) { // Serie im Kalender neu angelegt: gleicher Name am selben Tag gehört zusammen
+      const i = free.findIndex((l) => l.label === e.label && l.status !== 'gestrichen');
+      if (i >= 0) log = free.splice(i, 1)[0];
+    }
+    if (log && log.status === 'gestrichen') continue;
+    out.push({ key: e.key, logId: log ? log.id : e.key, label: e.label, done: !!log && log.status === 'erledigt', auto: !!log && log.auto === true, touched: !!log, day, from: e.from, to: e.to, optional: e.optional, ball: e.ball });
+  }
+  // Erledigtes bleibt stehen, auch wenn der Termin im Kalender fehlt oder noch nicht geladen ist
+  for (const l of free) if (l.status === 'erledigt') out.push({ key: l.id, logId: l.id, label: l.label || 'Training', done: true, auto: l.auto === true, touched: true, day });
+  return out;
+}
+// Automatischer Haken mit Zeitstempel 0: eine eigene Antwort gewinnt immer, auch vom anderen Gerät
+export function markByWorkout(state, s) {
+  if ((state.collections.trainingLog || {})[s.logId]) return false;
+  upsert(state, 'trainingLog', s.logId, { status: 'erledigt', label: s.label, auto: true }).updatedAt = 0;
+  return true;
+}
+// Gestrichene Kalender-Trainings eines Tages, deren Termin es noch gibt (zum Zurückholen)
+export function struckSessions(state, day) {
+  if (!calendarStart(state)) return [];
+  return (calendarLogs(state).get(day) || []).filter((l) => l.status === 'gestrichen' && (calendar[day] || []).some((e) => e.key === l.id));
+}
+export function restoreSession(state, logId) { upsert(state, 'trainingLog', logId, { status: 'offen' }); }
+
+export function sessionsForDay(state, day, index = calendarLogs(state)) {
   const out = [];
   if (!inYear(day)) return out;
   const wd = weekday(day);
+  const since = calendarStart(state);
+  const fromCalendar = !!since && day >= since;
   for (const p of list(state, 'trainingPlan')) {
     if (p.weekday !== wd || startOf(p.validFrom) > day || (p.validTo && p.validTo < day)) continue;
     const log = get(state, 'trainingLog', `${p.id}|${day}`);
     const status = log ? log.status : 'offen';
-    if (status === 'gestrichen' || status === 'verschoben') continue;
+    if (status === 'gestrichen' || status === 'verschoben' || (fromCalendar && status !== 'erledigt')) continue;
     out.push({ key: `p:${p.id}|${day}`, label: p.label, done: status === 'erledigt', planId: p.id, day });
   }
   for (const x of list(state, 'trainingExtra')) {
     if (x.day !== day) continue;
     out.push({ key: `x:${x.id}`, label: x.label, done: !!x.done, extraId: x.id, day, movedFrom: x.movedFrom });
   }
+  out.push(...calendarSessions(state, day, fromCalendar, index));
   return out;
 }
 
 export function toggleSession(state, s) {
-  if (s.extraId) upsert(state, 'trainingExtra', s.extraId, { done: !s.done });
+  if (s.logId) upsert(state, 'trainingLog', s.logId, { status: s.done ? 'offen' : 'erledigt', label: s.label, auto: false });
+  else if (s.extraId) upsert(state, 'trainingExtra', s.extraId, { done: !s.done });
   else upsert(state, 'trainingLog', `${s.planId}|${s.day}`, { status: s.done ? 'offen' : 'erledigt' });
 }
 
 export function cancelSession(state, s) {
-  if (s.extraId) remove(state, 'trainingExtra', s.extraId);
+  if (s.logId) upsert(state, 'trainingLog', s.logId, { status: 'gestrichen', label: s.label, auto: false });
+  else if (s.extraId) remove(state, 'trainingExtra', s.extraId);
   else upsert(state, 'trainingLog', `${s.planId}|${s.day}`, { status: 'gestrichen' });
 }
 

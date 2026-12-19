@@ -488,3 +488,10 @@ h2 small.leise { font-size: 13px; font-weight: 400; }
 @keyframes rund { from { stroke-dasharray: 0 100; } }
 @keyframes pop { 0% { transform: scale(.95); } 60% { transform: scale(1.025); } }
 @keyframes pop-haken { 0% { transform: scale(.4); } 60% { transform: scale(1.2); } }
+
+/* Trainings dieser Woche */
+.plan-liste .plan-tag { width: 24px; flex: none; font-size: 13px; color: var(--text-leise); }
+.plan-liste li.heute .plan-tag { color: var(--blau); font-weight: 600; }
+.plan-liste small:empty { display: none; }
+.plan-haken { width: 24px; height: 24px; flex: none; border-radius: 50%; border: 1.5px solid var(--linie); display: grid; place-items: center; font-size: 13px; color: var(--text-leise); }
+.plan-haken.an { background: var(--erholung-gut); border-color: transparent; color: var(--karte-voll); }

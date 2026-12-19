@@ -60,6 +60,6 @@ export async function keepAlive(url, token) {
   const l = local();
   if (!l || status().status !== 'on') return;
   const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
-  if (sub && sub.endpoint === l.endpoint && Date.now() - l.at < (l.timer ? 7 * 86_400_000 : 3600_000)) return;
+  if (sub && sub.endpoint === l.endpoint && Date.now() - l.at < (l.timer ? 7 * 86_400_000 : 60_000)) return;
   await register(url, token);
 }

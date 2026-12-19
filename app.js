@@ -14,6 +14,7 @@ import {
 import { syncWithDrive, fetchUserEmail, AuthError, NewerSchemaError } from './sync.js';
 import * as N from './notion.js';
 import * as W from './whoop.js';
+import * as C from './training.js';
 import * as P from './push.js';
 
 D.initClock();
@@ -59,7 +60,7 @@ function notionCtx() {
   if (!notionEnabled()) return { enabled: false };
   return { enabled: true, loading: notionLoading, ...N.cached() };
 }
-function applyNotionDays() { S.setExternalDays(notionEnabled() ? N.cached().doneDays : {}); }
+function applyNotionDays() { S.setExternalDays(notionEnabled() ? N.cached().doneDays : {}); M.setCalendar(notionEnabled() ? C.byDay(C.cached().events) : null); }
 
 async function refreshNotion({ quiet = true } = {}) {
   if (!notionEnabled() || notionLoading) return;
@@ -89,6 +90,49 @@ let syncedOnce = false;
 function applyZeitkonto() {
   if (!syncedOnce || !notionEnabled()) return;
   if (M.applyBalances(state, N.cached().zeitkonto)) { persist(); scheduleSync(); }
+}
+
+// ---------- Trainings aus dem Google-Kalender ----------
+let calLoading = false;
+function calCtx() { return { bridge: notionEnabled(), loading: calLoading, ...(notionEnabled() ? C.cached() : { events: [], at: 0, error: '' }) }; }
+async function refreshCalendar({ quiet = true } = {}) {
+  if (!notionEnabled() || calLoading) return false;
+  if (quiet && M.settings(state).calOn === false) return false; // bewusst ausgeschaltet
+  const token = getToken();
+  if (!token) { if (!quiet) toast('Bitte zuerst mit Google verbinden'); return false; }
+  calLoading = true;
+  let loaded = false;
+  safeRender();
+  try {
+    await C.refresh(notionUrl(), token);
+    loaded = true;
+    if (!quiet) toast('Trainings aus dem Kalender geladen');
+  } catch (e) {
+    if (!quiet) toast(e.message);
+  } finally {
+    calLoading = false;
+    applyNotionDays();
+    applyTrainings();
+    safeRender();
+  }
+  return loaded;
+}
+// Kalender beim ersten erfolgreichen Laden einschalten und Trainings über WHOOP abhaken. Erst nach einem Sync (wie beim Zeitkonto).
+function applyTrainings() {
+  if (!syncedOnce || !notionEnabled()) return;
+  let changed = 0;
+  if (M.settings(state).calOn === undefined && C.cached().events.length && M.goals(state).some((g) => g.kind === 'training')) {
+    M.setSettings(state, { calOn: true, calSince: D.today() });
+    toast('Deine Trainings kommen jetzt aus dem Kalender „Sport“');
+    changed++;
+  }
+  const data = whoopOn() && W.cached().data;
+  if (data && M.calendarStart(state) && !calLoading) {
+    // Nur mit frischem Kalender, sonst bekäme ein inzwischen verschobener oder gelöschter Termin den Haken
+    if (C.fresh()) changed += C.matchDone(state, data.workouts, D.today());
+    else if (C.due()) refreshCalendar(); // ruft am Ende wieder hierher
+  }
+  if (changed) { persist(); scheduleSync(); }
 }
 
 // ---------- Benachrichtigung zum Morning Brief ----------
@@ -150,6 +194,7 @@ async function refreshWhoop({ quiet = true } = {}) {
     if (!quiet) toast(e.message);
   } finally {
     whoopLoading = false;
+    applyTrainings();
     safeRender();
     if (!had && W.cached().data) pop('.whoop-karte', 'neu');
     renderSettingsSafely();
@@ -211,7 +256,7 @@ function ctx() {
   return {
     state, t: D.today(), tab, sync, testMode, demo, conflicts, hasData: hasData(), openGoals, timerOpen, stepOpen, trainingsOpen,
     showYesterday, badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
-    account: account(), diag: diagnose(), notion: notionCtx(), whoop: whoopCtx(), push: testMode ? { status: 'none' } : P.status(), brief: demo ? demoBrief() : notionEnabled() ? N.cached().brief : null,
+    account: account(), diag: diagnose(), notion: notionCtx(), whoop: whoopCtx(), cal: calCtx(), push: testMode ? { status: 'none' } : P.status(), brief: demo ? demoBrief() : notionEnabled() ? N.cached().brief : null,
   };
 }
 
@@ -272,6 +317,9 @@ function render() {
   });
 }
 
+// Training im offenen Dialog. Über die Kennung, weil der Kalender inzwischen neu geladen sein kann.
+function sessionOf(arg) { return M.sessionsForDay(state, arg.day).find((s) => s.key === arg.key) || null; }
+
 function renderDialog() {
   if (!dialog) return;
   const c = ctx();
@@ -281,7 +329,7 @@ function renderDialog() {
   else if (kind === 'area') html = V.areaDialog(c, arg);
   else if (kind === 'goal-new') html = V.newGoalDialog(c, arg);
   else if (kind === 'session') {
-    const s = M.sessionsForDay(state, arg.day)[arg.i];
+    const s = sessionOf(arg);
     if (!s) { closeDialog(); return; }
     html = V.sessionDialog(c, s);
   } else if (kind === 'review') html = V.reviewDialog(c, arg);
@@ -427,8 +475,10 @@ async function runSync({ allowRedirect = false } = {}) {
     applyNotionDays();
     syncedOnce = true;
     applyZeitkonto();
+    applyTrainings();
+    if (notionEnabled() && C.due()) refreshCalendar();
     if (notionEnabled() && (briefWanted() || Date.now() - N.cached().at > 5 * 60_000)) refreshNotion();
-    if (notionEnabled()) P.keepAlive(notionUrl(), getToken()).catch((e) => console.warn('Push', e));
+    if (notionEnabled()) P.keepAlive(notionUrl(), getToken()).then(renderSettingsSafely).catch((e) => console.warn('Push', e));
     if (JSON.stringify(state.collections) !== before) {
       safeRender();
       // Offene Dialoge mit Eingaben nicht neu zeichnen (Getipptes ginge verloren).
@@ -499,8 +549,8 @@ const actions = {
   'settings': () => { openDialog('settings'); runSync({ allowRedirect: false }); },
   'dlg-close': () => closeDialog(),
   'login': () => { if (briefWanted()) saveJSON('briefWunsch', Date.now()); try { startSignIn({ silent: false }); } catch (e) { toast(e.message); } },
-  'logout': () => { signOut(); N.clear(); W.clear(); applyNotionDays(); setSync('Nicht verbunden', 'warn'); render(); renderDialog(); },
-  'sync-now': () => runSync(),
+  'logout': () => { signOut(); N.clear(); W.clear(); C.clear(); applyNotionDays(); setSync('Nicht verbunden', 'warn'); render(); renderDialog(); },
+  'sync-now': () => { if (notionEnabled() && M.settings(state).calOn !== false) refreshCalendar(); runSync(); },
   'export': () => exportData(),
   'import': () => { $('importFile').value = ''; $('importFile').click(); },
   'import-confirm': (el) => {
@@ -632,14 +682,22 @@ const actions = {
     commit(() => M.toggleSession(state, s));
     pop(`.kachel.erledigt[data-a="session"][data-i="${el.dataset.i}"]`);
   },
-  'session-menu': (el) => openDialog('session', { day: el.dataset.day, i: Number(el.dataset.i) }),
+  'session-menu': (el) => { const s = M.sessionsForDay(state, el.dataset.day)[Number(el.dataset.i)]; if (s) openDialog('session', { day: el.dataset.day, key: s.key }); },
+  'cal-refresh': () => refreshCalendar({ quiet: false }),
+  'cal-on': async () => { // erst laden, dann umschalten: sonst wären ohne Kalender alle Trainings weg
+    if (!(await refreshCalendar({ quiet: false }))) return;
+    commit(() => M.setSettings(state, { calOn: true, calSince: M.settings(state).calSince || D.today() }));
+    applyTrainings();
+  },
+  'session-restore': (el) => { commit(() => M.restoreSession(state, el.dataset.id)); toast('Training ist wieder geplant'); },
+  'cal-off': () => { commit(() => M.setSettings(state, { calOn: false })); toast('Der Kalender ist aus, es gilt wieder der Wochenplan'); },
   'session-toggle-dlg': () => {
-    const s = M.sessionsForDay(state, dialog.arg.day)[dialog.arg.i];
+    const s = sessionOf(dialog.arg);
     if (s) commit(() => M.toggleSession(state, s));
     closeDialog();
   },
   'session-cancel': () => {
-    const s = M.sessionsForDay(state, dialog.arg.day)[dialog.arg.i];
+    const s = sessionOf(dialog.arg);
     if (s) commit(() => M.cancelSession(state, s));
     closeDialog();
     toast('Training für diesen Tag gestrichen');
@@ -788,7 +846,7 @@ const forms = {
   'session-move': (f) => {
     const to = f.day.value;
     if (!D.inYear(to) || to < D.addDays(D.today(), -1)) { toast('Bitte ein Datum ab gestern in 2027 wählen'); return; }
-    const s = M.sessionsForDay(state, dialog.arg.day)[dialog.arg.i];
+    const s = sessionOf(dialog.arg);
     if (s) commit(() => M.moveSession(state, s, to));
     closeDialog();
     toast(`Verschoben auf ${D.fmtDay(to)}`);

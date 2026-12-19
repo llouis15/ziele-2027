@@ -49,7 +49,7 @@ export function clean(d) {
     })),
     strain: d.cycle && typeof d.cycle === 'object' && !d.cycle.end && scored(d.cycle) ? num(d.cycle.strain, 0, 21) : null,
     workouts: arr(d.workouts, 25).filter((w) => idOf(w.id) && iso(w.start) && iso(w.end)).map((w) => ({
-      id: idOf(w.id), day: dayOf(w.start, w.tz), min: Math.max(0, Math.round((Date.parse(w.end) - Date.parse(w.start)) / 60_000)),
+      id: idOf(w.id), day: dayOf(w.start, w.tz), from: Date.parse(w.start), to: Date.parse(w.end), min: Math.max(0, Math.round((Date.parse(w.end) - Date.parse(w.start)) / 60_000)),
       sport: str(w.sport, 60), strain: scored(w) ? num(w.strain, 0, 21) : null, hr: scored(w) ? num(w.hr, 20, 260) : null,
       km: scored(w) && num(w.meter, 100, 500_000) != null ? Math.round(w.meter / 10) / 100 : null,
       zones: scored(w) && Array.isArray(w.zones) && w.zones.length === 5 ? w.zones.map((z) => num(z, 0, 86_400_000) || 0) : null,

@@ -433,6 +433,8 @@ ok(S.heatLevel(0) === 0 && S.heatLevel(1) === 1 && S.heatLevel(3) === 3 && S.hea
   await runWhoopTests(ok);
   const { runPushTests } = await import('./push.mjs');
   runPushTests(ok);
+  const { runTrainingTests } = await import('./training.mjs');
+  runTrainingTests(ok);
   const { runFlowTests } = await import('./ablauf.mjs');
   await runFlowTests(ok);
 }

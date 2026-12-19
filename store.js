@@ -113,7 +113,9 @@ export function merge(local, remote, lastSyncAt = 0) {
       const eb = b[id];
       if (!ea) { target[id] = eb; continue; }
       if (!eb) { target[id] = ea; continue; }
-      const winner = ea.updatedAt >= eb.updatedAt ? ea : eb;
+      // Gleich alte automatische Trainingshaken: auf allen Geräten dieselbe Fassung behalten
+      const tie = name === 'trainingLog' && ea.updatedAt === eb.updatedAt && content(ea) < content(eb);
+      const winner = ea.updatedAt >= eb.updatedAt && !tie ? ea : eb;
       const loser = winner === ea ? eb : ea;
       target[id] = winner;
       if (
@@ -176,6 +178,8 @@ export function validateState(data) {
       if (name === 'settings') {
         if (e.notionUrl != null && e.notionUrl !== '' && !/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/.test(String(e.notionUrl))) return 'Adresse der Notion-Brücke ist beschädigt.';
         if (e.whoopOn != null && typeof e.whoopOn !== 'boolean') return 'Einstellungen sind beschädigt.';
+        if (e.calOn != null && typeof e.calOn !== 'boolean') return 'Einstellungen sind beschädigt.';
+        if (e.calSince != null && !DAY_RE.test(String(e.calSince))) return 'Einstellungen sind beschädigt.';
         if (e.probelauf != null && typeof e.probelauf !== 'boolean') return 'Einstellungen sind beschädigt.';
         if (e.probeSince != null && !DAY_RE.test(String(e.probeSince))) return 'Einstellungen sind beschädigt.';
         for (const k of ['pomodoroWork', 'pomodoroPause', 'lastExportAt']) {

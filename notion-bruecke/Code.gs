@@ -1,5 +1,5 @@
 /**
- * Brücke für Ziele 2027: Notion-Aufgaben, Morning Brief mit Benachrichtigung und WHOOP
+ * Brücke für Ziele 2027: Notion-Aufgaben, Morning Brief mit Benachrichtigung, Trainings aus dem Google-Kalender und WHOOP
  * Läuft als Google Apps Script im eigenen Google-Konto. Die Web-App schickt ihren Google-Zugangsschlüssel mit;
  * das Skript prüft, dass er zu dieser App und zum erlaubten Konto gehört, und spricht erst dann mit Notion oder WHOOP.
  *
@@ -8,10 +8,11 @@
  *   ALLOWED_EMAIL  = das eigene Google-Konto
  *   DATABASE_ID    = ID der Notion-Datenbank „Aufgaben“ (32 Zeichen aus dem Datenbank-Link)
  *   BRIEF_PAGE_ID  = (optional) ID der Notion-Seite, auf die der Morning Brief jeden Morgen geschrieben wird
+ *   SPORT_KALENDER = (optional) Name des Kalenders mit den Trainings, sonst „Sport“. Er wird nur gelesen.
  *   WHOOP_CLIENT_ID, WHOOP_CLIENT_SECRET = (optional) aus developer-dashboard.whoop.com (nur hier, nirgends sonst)
  *   WHOOP_TOKENS   = legt das Skript nach dem Verbinden selbst an, nicht anfassen
  *   PUSH_KEY, PUSH_SUBS, PUSH_TIMER, PUSH_SENT, ZEITKONTO = legt das Skript selbst an, nicht anfassen
- * Benachrichtigung: einmal oben die Funktion „einrichten“ auswählen und ausführen. Sie legt den Zeitplan für „morgens“ an.
+ * Benachrichtigung und Kalender: einmal oben die Funktion „einrichten“ auswählen und ausführen. Im Protokoll steht dann „Fertig.“
  * Nach jeder Änderung am Code: speichern, dann Bereitstellen → Bereitstellungen verwalten → Stift → Version „Neue Version“. So bleibt die Adresse gleich.
  * Erstes Bereitstellen: Bereitstellen → Neue Bereitstellung → Typ „Web-App“, Ausführen als „Ich“, Zugriff „Jeder“.
  * Hinweis: „Jeder“ heißt nur, dass Anfragen ankommen dürfen. Ohne gültigen Schlüssel der eigenen App passiert nichts.
@@ -20,6 +21,18 @@
 const CLIENT_ID = '484655840888-pjbhbro5qo73ml22s5lp2559kub7rkim.apps.googleusercontent.com';
 const NOTION_VERSION = '2022-06-28';
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// ---------- Einrichten ----------
+// Einmal von Hand ausführen (oben „einrichten“ wählen, dann „Ausführen“). Steht bewusst als erste Funktion in der Datei.
+// Legt den Zeitplan für die Benachrichtigung an und prüft den Kalender. Mehrmals ausführen schadet nicht.
+function einrichten() {
+  const there = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'morgens'; });
+  if (!there) ScriptApp.newTrigger('morgens').timeBased().everyMinutes(15).create();
+  PropertiesService.getScriptProperties().setProperty('PUSH_TIMER', '1');
+  console.log('1. Zeitplan für die Benachrichtigung: angelegt.');
+  try { console.log('2. Kalender: ' + trainings_().events.length + ' Trainings gefunden.'); } catch (err) { console.log('2. Kalender: ' + err.message); }
+  console.log('Fertig.');
+}
 
 function doPost(e) {
   let out;
@@ -30,6 +43,7 @@ function doPost(e) {
     if (req.action === 'list') out = listTasks_(today);
     else if (req.action === 'done') out = setDone_(req.id, today, false);
     else if (req.action === 'undo') out = setDone_(req.id, today, true, req.prev);
+    else if (req.action === 'training') out = trainings_();
     else if (req.action === 'whoop') out = whoopData_();
     else if (req.action === 'whoop-connect') out = whoopConnect_(req.self);
     else if (req.action === 'whoop-disconnect') out = whoopDisconnect_();
@@ -402,18 +416,30 @@ function whoopDisconnect_() {
   return { ok: true, revoked: revoked };
 }
 
+// ---------- Trainings aus dem Google-Kalender (nur lesen) ----------
+function trainings_() {
+  const name = (PropertiesService.getScriptProperties().getProperty('SPORT_KALENDER') || 'Sport').trim();
+  let cals;
+  try { cals = CalendarApp.getCalendarsByName(name); } catch (err) {
+    throw new Error('Das Skript kann den Kalender nicht lesen. Bitte dort einmal die Funktion „einrichten“ ausführen und den Zugriff erlauben. (Google: ' + String((err && err.message) || err).slice(0, 120) + ')');
+  }
+  if (!cals.length) throw new Error('Kein Kalender mit dem Namen „' + name + '“ gefunden.');
+  const events = cals[0].getEvents(new Date('2026-12-01T00:00:00+01:00'), new Date('2028-01-01T00:00:00+01:00'));
+  return {
+    ok: true,
+    events: events.filter(function (e) { return !e.isAllDayEvent(); }).map(function (e) {
+      const title = e.getTitle() || '';
+      const about = title + ' ' + (e.getDescription() || '');
+      const id = hex_(int_(sha_(Utilities.newBlob(e.getId()).getBytes()).slice(0, 8))).slice(-16);
+      return { i: id, t: title.slice(0, 100), s: e.getStartTime().getTime(), e: e.getEndTime().getTime(), o: /\boptional/i.test(about), h: /handball/i.test(about) };
+    }),
+  };
+}
+
 // ---------- Benachrichtigung zum Morning Brief ----------
 // Web Push nach Standard (RFC 8030/8292): leeres Signal an die Zustelladresse des Geräts, unterschrieben mit dem eigenen Schlüssel.
 // Den Text zeigt die App selbst an. Aus dem Brief wird nichts verschickt.
 const PUSH_HOSTS = /^https:\/\/((?:[a-z0-9-]+\.)*push\.apple\.com|fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|(?:[a-z0-9-]+\.)*notify\.windows\.com)\/[^\s"'<>]{1,1500}$/;
-
-// Einmal von Hand ausführen: legt den Zeitplan an (alle 15 Minuten nachsehen)
-function einrichten() {
-  const there = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'morgens'; });
-  if (!there) ScriptApp.newTrigger('morgens').timeBased().everyMinutes(15).create();
-  PropertiesService.getScriptProperties().setProperty('PUSH_TIMER', '1');
-  console.log('Fertig. Der Zeitplan ist angelegt.');
-}
 
 // Läuft alle 15 Minuten: zwischen 7 und 12 Uhr einmal am Tag melden, sobald der Brief von heute da ist
 function morgens() {

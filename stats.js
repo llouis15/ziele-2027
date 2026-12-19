@@ -6,7 +6,7 @@ import {
 } from './dates.js';
 import {
   goals, stepsOfGoal, sessionsForDay, checkPeriods, getCheck, bingoCells, habitDone,
-  recurringOfGoal, occurrences, recurringStatus, getGoal,
+  recurringOfGoal, occurrences, recurringStatus, getGoal, calendarStart, calendarLoaded, calendarLogs,
 } from './model.js';
 
 // Erledigte Notion-Aufgaben pro Tag (kommen nicht aus dem Sync, sondern direkt von der Notion-Brücke).
@@ -130,13 +130,15 @@ export function streak(state, t = today()) {
 }
 
 // ---------- Training ----------
+// Optionale Trainings zählen nur, wenn sie gemacht wurden: auslassen kostet nichts.
 export function trainingStats(state, t = today()) {
   let plannedYear = 0;
   let plannedToDate = 0;
   let doneToDate = 0;
   let doneYear = 0;
+  const index = calendarLogs(state);
   for (const d of yearDays()) {
-    const ss = sessionsForDay(state, d);
+    const ss = sessionsForDay(state, d, index).filter((s) => !s.optional || s.done);
     plannedYear += ss.length;
     const done = ss.filter((s) => s.done).length;
     doneYear += done;
@@ -173,7 +175,8 @@ function baseProgress(state, g, t, cache) {
     }
     case 'training': {
       const ts = cache.training || (cache.training = trainingStats(state, t));
-      if (!ts.plannedYear) return { pct: 0, text: 'Noch kein Wochenplan angelegt' };
+      if (calendarStart(state) && !calendarLoaded()) return { pct: 0, text: 'Trainings aus dem Kalender werden noch geladen' };
+      if (!ts.plannedYear) return { pct: 0, text: calendarStart(state) ? 'Noch keine Trainings im Kalender' : 'Noch kein Wochenplan angelegt' };
       const need = Math.ceil(ts.plannedYear * 0.8);
       const quote = ts.plannedToDate ? Math.round((ts.doneToDate / ts.plannedToDate) * 100) : 0;
       return {

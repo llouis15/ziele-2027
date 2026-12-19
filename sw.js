@@ -2,12 +2,12 @@
 // Strategie: zuerst Netz (immer aktuell), bei Funkloch nach 3 s der gespeicherte Stand.
 // Google-Anmeldung und Drive-API werden nie zwischengespeichert.
 
-const VERSION = 'v1.11.0';
+const VERSION = 'v1.12.0';
 const CACHE = `ziele2027-${VERSION}`;
 const FONT_CACHE = 'ziele2027-fonts';
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './auth.js', './sync.js', './store.js', './config.js',
-  './dates.js', './model.js', './stats.js', './timer.js', './views.js', './brief.js', './notion.js', './whoop.js', './push.js', './demo.js', './datenschutz.html',
+  './dates.js', './model.js', './stats.js', './timer.js', './views.js', './brief.js', './notion.js', './whoop.js', './push.js', './training.js', './demo.js', './datenschutz.html',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 

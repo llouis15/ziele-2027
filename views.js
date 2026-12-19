@@ -88,7 +88,7 @@ function onboarding() {
 
 // Symbol je Kachel nach Stichwort im Namen, sonst ein Haken
 const ICONS = [
-  [/lauf|jogg/i, '<circle cx="14.5" cy="4.5" r="1.8"/><path d="M5 11.5l3.5-3 4 1 2.5 3.5h3.5"/><path d="M12.5 9.5l-2 5 3.5 2.5v4.5"/><path d="M9.5 15.5l-1.5 3H4.5"/>'],
+  [/lauf|jogg|\brun\b/i, '<circle cx="14.5" cy="4.5" r="1.8"/><path d="M5 11.5l3.5-3 4 1 2.5 3.5h3.5"/><path d="M12.5 9.5l-2 5 3.5 2.5v4.5"/><path d="M9.5 15.5l-1.5 3H4.5"/>'],
   [/handball|fu(ß|ss)ball|basketball|volleyball|tennis/i, '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3.5 3 3.5 14 0 17M12 3.5c-3.5 3-3.5 14 0 17"/>'],
   [/gym|kraft|push|pull|beine|oberk|unterk|training/i, '<path d="M7 7.5v9M4 9.5v5M17 7.5v9M20 9.5v5M7 12h10"/>'],
   [/\brad|fahrrad|bike/i, '<circle cx="6" cy="16" r="3.5"/><circle cx="18" cy="16" r="3.5"/><path d="M6 16l4-7h5l3 7M10 9l3.5 7H6M14.5 6H17"/>'],
@@ -108,6 +108,8 @@ function icon(label, std = ICON_STD) {
   const hit = /tagebuch/i.test(label) ? ICONS[6] : ICONS.find(([re]) => re.test(label));
   return `<svg class="k-icon strich" viewBox="0 0 24 24" aria-hidden="true">${hit ? hit[1] : std}</svg>`;
 }
+
+const clock = (ms) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 
 function tiles(ctx, day) {
   const { state } = ctx;
@@ -133,14 +135,14 @@ function tiles(ctx, day) {
   sessions.forEach((s, i) => {
     h += `<div class="kachel-wrap ${s.done ? 'erledigt' : ''}">
       <button type="button" class="kachel ${s.done ? 'erledigt' : ''}" data-a="session" data-day="${day}" data-i="${i}" aria-pressed="${s.done}">
-        ${icon(s.label, ICON_GYM)}
+        ${icon(s.ball ? 'Handball' : s.label, ICON_GYM)}
         <span><span class="k-titel">${esc(s.label)}</span>
-        <span class="k-sub">Training${s.movedFrom ? ' · verschoben' : ''}</span></span>
+        <span class="k-sub">${s.auto && s.done ? 'von WHOOP erkannt' : `${s.optional ? 'optional' : 'Training'}${s.from ? ` · ${clock(s.from)}` : ''}${s.movedFrom ? ' · verschoben' : ''}`}</span></span>
         <span class="k-haken" aria-hidden="true">${s.done ? '✓' : ''}</span></button>
       <button type="button" class="kachel-mehr" data-a="session-menu" data-day="${day}" data-i="${i}" aria-label="Optionen für ${esc(s.label)}">⋯</button>
     </div>`;
   });
-  if (trainingGoal && !M.trainingPlan(state, { all: true }).length) {
+  if (trainingGoal && !M.calendarStart(state) && !M.trainingPlan(state, { all: true }).length) {
     h += `<button type="button" class="kachel leer" data-a="plan-open" data-id="${trainingGoal.id}">+ Trainingsplan anlegen</button>`;
   }
   return h || '<p class="leise">Keine Gewohnheiten angelegt.</p>';
@@ -555,7 +557,32 @@ function workoutsCard(ctx) {
     ${open ? (list ? `<ul class="schritt-liste trainings">${list}</ul>${w.data.full ? '<p class="leise klein">Streifen: Zeit in Zone 1 bis 5, von links nach rechts.</p>' : ''}` : '<p class="leise trainings">In den letzten 30 Tagen nichts erfasst.</p>') : ''}</section>`;
 }
 
-export function sport(ctx) { return whoopCard(ctx) + weekCard(ctx) + zonesCard(ctx) + runCard(ctx) + workoutsCard(ctx); }
+// Trainings dieser Woche (Montag bis Sonntag) aus Kalender oder Wochenplan
+function planCard(ctx) {
+  const { state, t, cal } = ctx;
+  if (!M.goals(state).some((g) => g.kind === 'training')) return '';
+  const on = !!M.calendarStart(state);
+  const monday = D.weekMonday(D.isoWeekKey(t));
+  const list = Array.from({ length: 7 }, (_, i) => D.addDays(monday, i)).flatMap((day) => M.sessionsForDay(state, day));
+  const wants = cal.bridge && M.settings(state).calOn !== false;
+  if (!list.length && !on && !(wants && cal.error)) return '';
+  const must = list.filter((s) => !s.optional || s.done);
+  const struck = [D.addDays(t, -1), t].filter((d) => d >= monday).flatMap((d) => M.struckSessions(state, d).map((l) => `<li class="entfallen"><span class="plan-tag">${D.WEEKDAYS_SHORT[D.weekday(d) - 1]}</span><span class="schritt-text">${esc(l.label)}</span><button type="button" class="link klein" data-a="session-restore" data-id="${esc(l.id)}">zurückholen</button></li>`)).join('');
+  const early = D.addDays(monday, 6) < D.yearStart();
+  const rows = list.map((s) => {
+    const note = s.done ? (s.auto ? 'von WHOOP erkannt' : '') : s.optional ? 'optional' : '';
+    const mark = s.done ? 'erledigt' : s.day < t ? 'nicht abgehakt' : 'geplant';
+    return `<li class="${s.day === t ? 'heute' : ''}"><span class="plan-tag">${D.WEEKDAYS_SHORT[D.weekday(s.day) - 1]}</span>
+      <span class="schritt-text">${esc(s.label)}<small>${[s.from ? `${clock(s.from)} Uhr` : '', note].filter(Boolean).join(' · ')}</small></span>
+      <span class="plan-haken ${s.done ? 'an' : s.day < t ? 'aus' : ''}" role="img" aria-label="${mark}">${s.done ? '✓' : s.day < t ? '–' : ''}</span></li>`;
+  }).join('');
+  return `<section class="karte" aria-label="Trainings diese Woche"><div class="abschnitt" style="margin:0 0 4px"><h3>Diese Woche${must.length ? ` <span class="leise klein">${must.filter((s) => s.done).length} von ${must.length}</span>` : ''}</h3>
+    ${on ? `<button type="button" class="link klein" data-a="cal-refresh" aria-label="Kalender neu laden">${cal.loading ? 'lädt …' : `↻ ${cal.at ? clock(cal.at) : 'laden'}`}</button>` : ''}</div>
+    ${wants && cal.error ? `<p class="hinweis-fehler klein">Kalender: ${esc(cal.error)}</p>` : ''}
+    ${rows || struck ? `<ul class="schritt-liste plan-liste">${rows}${struck}</ul>` : early ? '<p class="leise">Gezählt wird ab 1. Januar 2027. Dann stehen hier deine Trainings.</p>' : on && !cal.error ? `<p class="leise">${cal.at ? 'Diese Woche steht kein Training im Kalender.' : 'Der Kalender wird noch geladen.'}</p>` : ''}</section>`;
+}
+
+export function sport(ctx) { return whoopCard(ctx) + planCard(ctx) + weekCard(ctx) + zonesCard(ctx) + runCard(ctx) + workoutsCard(ctx); }
 
 // ---------- Bereiche (Reiter-ID bleibt 'fokus') ----------
 export function fokus(ctx) {
@@ -744,7 +771,12 @@ export function goalDialog(ctx, goalId) {
   if (g.kind === 'training') {
     const plan = M.trainingPlan(state);
     const wdOpts = (cur) => D.WEEKDAYS.map((w, i) => `<option value="${i + 1}" ${cur === i + 1 ? 'selected' : ''}>${w}</option>`).join('');
-    body += `<hr class="trenner"><h3 id="wochenplan">Wochenplan</h3><p class="leise klein" style="margin:4px 0 6px">Trag ein, an welchen Wochentagen du was trainierst (z. B. Dienstag Handball, Donnerstag Laufen). Diese Trainings erscheinen dann am jeweiligen Tag unter „Heute“ zum Abhaken. Änderungen gelten ab heute, vergangene Wochen bleiben, wie sie waren.</p>
+    const calOn = !!M.calendarStart(state);
+    if (calOn) {
+      body += `<hr class="trenner"><h3 id="wochenplan">Trainings aus dem Kalender</h3><p class="leise klein" style="margin:4px 0 8px">Die App liest deinen Google-Kalender „Sport“. Trag Trainings dort ein, verschieb oder lösch sie dort. Bei Serien bitte „Diesen und alle folgenden Termine“ wählen, sonst ändern sich auch vergangene Wochen. Erkennt WHOOP ein passendes Training, setzt die App den Haken selbst. Steht „optional“ in der Beschreibung, zählt der Termin nur, wenn du ihn machst.</p>
+        ${ctx.cal.error ? `<p class="hinweis-fehler klein" style="margin-bottom:8px">${esc(ctx.cal.error)}</p>` : ''}
+        <div class="knopfreihe"><button type="button" class="knopf klein" data-a="cal-refresh">Neu laden</button><button type="button" class="knopf gefahr klein" data-a="cal-off">Kalender ausschalten</button></div>`;
+    } else body += `<hr class="trenner"><h3 id="wochenplan">Wochenplan</h3>${ctx.cal.bridge ? '<button type="button" class="knopf klein" style="margin-top:6px" data-a="cal-on">Aus dem Google-Kalender „Sport“ holen</button>' : ''}<p class="leise klein" style="margin:4px 0 6px">Trag ein, an welchen Wochentagen du was trainierst (z. B. Dienstag Handball, Donnerstag Laufen). Diese Trainings erscheinen dann am jeweiligen Tag unter „Heute“ zum Abhaken. Änderungen gelten ab heute, vergangene Wochen bleiben, wie sie waren.</p>
       <ul class="schritt-liste">${plan.map((e) => `<li>
         <select class="eingabe" style="width:auto" data-plan-f="weekday" data-id="${e.id}" aria-label="Wochentag">${wdOpts(e.weekday)}</select>
         <input class="eingabe" style="flex:1;min-width:0" value="${esc(e.label)}" data-plan-f="label" data-id="${e.id}" aria-label="Training" maxlength="60">
@@ -752,8 +784,8 @@ export function goalDialog(ctx, goalId) {
       <form class="formular" data-form="plan-add" style="margin-top:8px"><div style="display:flex;gap:8px">
         <select class="eingabe" name="weekday" style="width:auto" aria-label="Wochentag">${wdOpts(1)}</select>
         <input class="eingabe" name="label" required maxlength="60" placeholder="z. B. Laufen" aria-label="Training">
-        <button type="submit" class="knopf haupt">+</button></div></form>
-      <form class="formular" data-form="extra-add" style="margin-top:12px"><p class="leise klein">Zusätzliches Training eintragen (zählt als geplant):</p><div style="display:flex;gap:8px">
+        <button type="submit" class="knopf haupt">+</button></div></form>`;
+    body += `<form class="formular" data-form="extra-add" style="margin-top:12px"><p class="leise klein">Zusätzliches Training eintragen (zählt als geplant):</p><div style="display:flex;gap:8px">
         <input class="eingabe" type="date" name="day" value="${t < D.yearStart() ? D.yearStart() : t}" min="${D.addDays(t, -1) < D.yearStart() ? D.yearStart() : D.addDays(t, -1)}" max="${D.yearEnd()}" style="width:auto" aria-label="Datum">
         <input class="eingabe" name="label" required maxlength="60" placeholder="Training" aria-label="Training">
         <button type="submit" class="knopf">+</button></div></form>`;
@@ -823,17 +855,17 @@ export function newGoalDialog(ctx, areaId) {
 
 export function sessionDialog(ctx, s) {
   return dlgFrame(s.label, `
-    <p class="leise">${esc(D.fmtDay(s.day, { weekday: 'long', day: 'numeric', month: 'long' }))}${s.movedFrom ? ` · verschoben vom ${esc(D.fmtDay(s.movedFrom))}` : ''}</p>
+    <p class="leise">${esc(D.fmtDay(s.day, { weekday: 'long', day: 'numeric', month: 'long' }))}${s.from ? ` · ${clock(s.from)}–${clock(s.to)} Uhr` : ''}${s.optional ? ' · optional' : ''}${s.movedFrom ? ` · verschoben vom ${esc(D.fmtDay(s.movedFrom))}` : ''}</p>
     <div class="knopfreihe" style="margin-top:12px">
       <button type="button" class="knopf haupt" data-a="session-toggle-dlg">${s.done ? 'Doch nicht erledigt' : 'Erledigt'}</button>
       <button type="button" class="knopf gefahr" data-a="session-cancel">Für diesen Tag streichen</button>
     </div>
-    <hr class="trenner">
+    ${s.logId ? '<p class="leise klein" style="margin-top:12px">Gestrichen zählt nicht als geplant. Verschieben geht direkt im Google-Kalender „Sport“.</p>' : `<hr class="trenner">
     <form class="formular" data-form="session-move">
       <label class="feld">Auf einen anderen Tag verschieben<input type="date" name="day" required min="${D.addDays(D.today(), -1) < D.yearStart() ? D.yearStart() : D.addDays(D.today(), -1)}" max="${D.yearEnd()}" value="${D.addDays(s.day, 1)}"></label>
       <button type="submit" class="knopf">Verschieben</button>
     </form>
-    <p class="leise klein" style="margin-top:10px">Gestrichen zählt nicht als geplant. Verschoben bleibt geplant – am neuen Tag.</p>`);
+    <p class="leise klein" style="margin-top:10px">Gestrichen zählt nicht als geplant. Verschoben bleibt geplant – am neuen Tag.</p>`}`);
 }
 
 export function textDialog(title, label, value, form, extra = '') {
