@@ -2,7 +2,7 @@
 // Strategie: zuerst Netz (immer aktuell), bei Funkloch nach 3 s der gespeicherte Stand.
 // Google-Anmeldung und Drive-API werden nie zwischengespeichert.
 
-const VERSION = 'v1.8.0';
+const VERSION = 'v1.9.0';
 const CACHE = `ziele2027-${VERSION}`;
 const FONT_CACHE = 'ziele2027-fonts';
 const SHELL = [
@@ -46,9 +46,14 @@ self.addEventListener('fetch', (event) => {
       const cache = await caches.open(FONT_CACHE);
       const hit = await cache.match(req);
       if (hit) return hit;
-      const res = await fetch(req);
-      if (res.ok || res.type === 'opaque') cache.put(req, res.clone());
-      return res;
+      // Hängt die Verbindung, lieber Systemschrift zeigen als eine leere Seite
+      try {
+        const res = await withTimeout(fetch(req), 3000);
+        if (res.ok || res.type === 'opaque') cache.put(req, res.clone());
+        return res;
+      } catch (e) {
+        return Response.error();
+      }
     })());
     return;
   }

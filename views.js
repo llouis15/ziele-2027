@@ -13,27 +13,23 @@ const pct = (p) => `${Math.round(p)} %`;
 const bar = (p) => `<div class="balken" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, p || 0))}%"></i></div>`;
 
 // ---------- Kopf ----------
-function ring(t) {
-  const r = 26;
-  const c = 2 * Math.PI * r;
-  const before = t < D.START;
-  const probe = before && D.probeActive();
-  const frac = before ? 0 : Math.min(1, D.daysElapsed(t) / 365);
+// Ring der Übersicht: Anteil 0–1, Farbe aus styles.css, Zahl zählt beim Öffnen hoch (data-zahl, app.js)
+function ring(frac, color, n, rest, name) {
+  const f = Math.max(0, Math.min(1, frac || 0));
+  const size = `${n}${rest}`.length > 5 ? 13 : 17;
+  return `<div><svg class="ring" width="80" height="80" viewBox="0 0 80 80" role="img" aria-label="${name}: ${n}${rest}">
+    <circle class="bahn" cx="40" cy="40" r="33" fill="none" stroke-width="8"/>
+    ${f > 0 ? `<circle class="wert" cx="40" cy="40" r="33" fill="none" stroke="var(--ring-${color})" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="${(f * 100).toFixed(1)} 100" transform="rotate(-90 40 40)"/>` : ''}
+    <text x="40" y="40" dy=".35em" text-anchor="middle" font-size="${size}" font-weight="700" data-zahl="${n}" data-rest="${rest}">${n}${rest}</text>
+  </svg><div class="ring-name" aria-hidden="true">${name}</div></div>`;
+}
+
+// Jahresstand: vor dem Start Countdown (Antippen öffnet den Probelauf), danach Anteil des Jahres
+function yearInfo(t) {
+  if (t >= D.START) return `<span><b>${Math.floor(Math.min(1, D.daysElapsed(t) / 365) * 100)} %</b> vom Jahr</span>`;
   const n = D.daysUntilStart(t);
-  const shown = Math.floor(frac * 100);
-  const big = before ? String(n) : `${shown}%`;
-  const top = probe ? 'Probelauf' : before ? 'Start in' : '';
-  const small = probe ? (n === 1 ? 'Tag bis Start' : 'Tage bis Start') : before ? (n === 1 ? 'Tag' : 'Tagen') : 'vom Jahr';
-  const label = probe ? `Probelauf, noch ${n} ${n === 1 ? 'Tag' : 'Tage'} bis zum Start` : before ? `Start in ${n} ${n === 1 ? 'Tag' : 'Tagen'}` : `${shown} Prozent des Jahres vorbei`;
-  const svg = `<svg class="ring" width="70" height="70" viewBox="0 0 70 70" role="img" aria-label="${label}">
-    <circle cx="35" cy="35" r="${r}" fill="none" stroke="#2C3E66" stroke-width="8"/>
-    ${frac > 0 ? `<circle cx="35" cy="35" r="${r}" fill="none" stroke="#2F5BD3" stroke-width="8" stroke-linecap="round"
-      stroke-dasharray="${(frac * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 35 35)"/>` : ''}
-    ${top ? `<text x="35" y="25" text-anchor="middle" font-size="8" fill="#A9C4F5">${top}</text>` : ''}
-    <text x="35" y="${top ? 40 : 37}" text-anchor="middle" font-size="16" font-weight="600" fill="#F3EDE2">${big}</text>
-    <text x="35" y="${top ? 51 : 49}" text-anchor="middle" font-size="8" fill="#A9C4F5">${small}</text>
-  </svg>`;
-  return before ? `<button type="button" class="ring-knopf" data-a="probe-info" aria-label="${label}. Antippen: Probelauf">${svg}</button>` : svg;
+  const text = D.probeActive() ? `Probelauf, noch ${n} ${n === 1 ? 'Tag' : 'Tage'}` : `Start in ${n} ${n === 1 ? 'Tag' : 'Tagen'}`;
+  return `<button type="button" class="jahr-knopf" data-a="probe-info">${text}</button>`;
 }
 
 const GEAR = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" aria-hidden="true">
@@ -57,17 +53,16 @@ export function header(ctx) {
   const st = S.streak(state, t);
   const b = S.bingoStatus(state);
   return `<div class="kopf-innen">
-    <div class="kopf-zeile">
-      <div><div class="jahr">2027</div><div class="wort">DISZIPLIN</div></div>
-      <div class="kopf-rechts">${pill}${ring(t)}</div>
-    </div>
-    <div class="kennzahlen">
-      <div class="kz"><div class="kz-wert">${pct(S.overallProgress(state, t))}</div><div class="kz-name">Fortschritt</div></div>
-      <div class="kz"><div class="kz-wert">${ar.active}/${ar.total}</div><div class="kz-name">aktive Tage</div>
-        <div class="kz-zusatz" title="Serie mit Joker: ein verpasster Tag pro Woche unterbricht sie nicht">Serie ${st.current} · max ${st.longest}</div></div>
-      <div class="kz"><div class="kz-wert">${S.stepsDoneCount(state)}</div><div class="kz-name">Teilschritte</div></div>
-      <div class="kz"><div class="kz-wert">${b.marked}/24</div><div class="kz-name">Bingo</div></div>
-    </div>
+    <div class="kopf-zeile"><div><div class="jahr">2027</div><div class="wort">DISZIPLIN</div></div>${pill}</div>
+    <section class="uebersicht" aria-label="Übersicht">
+      <div class="ringe">
+        ${ring(S.overallProgress(state, t) / 100, 1, Math.round(S.overallProgress(state, t)), ' %', 'Fortschritt')}
+        ${ring(ar.total ? ar.active / ar.total : 0, 2, ar.active, `/${ar.total}`, 'aktive Tage')}
+        ${ring(b.marked / 24, 3, b.marked, '/24', 'Bingo')}
+      </div>
+      <div class="ueb-fuss"><span title="Serie mit Joker: ein verpasster Tag pro Woche unterbricht sie nicht">Serie <b>${st.current}</b> · max ${st.longest}</span>
+        <span><b>${S.stepsDoneCount(state)}</b> Teilschritte</span>${yearInfo(t)}</div>
+    </section>
   </div>`;
 }
 
@@ -104,21 +99,46 @@ function onboarding() {
   </div>`;
 }
 
+// Symbol je Kachel nach Stichwort im Namen, sonst ein Haken
+const ICONS = [
+  [/lauf|jogg/i, '<circle cx="14.5" cy="4.5" r="1.8"/><path d="M5 11.5l3.5-3 4 1 2.5 3.5h3.5"/><path d="M12.5 9.5l-2 5 3.5 2.5v4.5"/><path d="M9.5 15.5l-1.5 3H4.5"/>'],
+  [/handball|fu(ß|ss)ball|basketball|volleyball|tennis/i, '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3.5 3 3.5 14 0 17M12 3.5c-3.5 3-3.5 14 0 17"/>'],
+  [/gym|kraft|push|pull|beine|oberk|unterk|training/i, '<path d="M7 7.5v9M4 9.5v5M17 7.5v9M20 9.5v5M7 12h10"/>'],
+  [/\brad|fahrrad|bike/i, '<circle cx="6" cy="16" r="3.5"/><circle cx="18" cy="16" r="3.5"/><path d="M6 16l4-7h5l3 7M10 9l3.5 7H6M14.5 6H17"/>'],
+  [/schwimm|wasser|trink/i, '<path d="M12 3.5c3.5 4.5 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 2.5-6.5 6-11z"/>'],
+  [/les|buch|bücher/i, '<path d="M12 6.5c-2-1.5-5-2-8.5-2v13.5c3.5 0 6.5.5 8.5 2 2-1.5 5-2 8.5-2V4.5c-3.5 0-6.5.5-8.5 2zM12 6.5V20"/>'],
+  [/tagebuch|journal|schreib|notiz/i, '<path d="M5 19.5l1-4L16.5 5a2 2 0 0 1 3 3L9 18.5z"/><path d="M14.5 7l3 3"/>'],
+  [/trad|börse|chart/i, '<path d="M4 18l5-6 4 3 7-9M15.5 6H20v4.5"/>'],
+  [/schlaf|abend|bett/i, '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>'],
+  [/medit|atem|ruhe|dehn|stretch|mobil/i, '<circle cx="12" cy="6" r="2.3"/><path d="M4.5 18.5c2.5-.5 4.5-1.5 5.5-3v-4h4v4c1 1.5 3 2.5 5.5 3M7.5 20.5h9"/>'],
+  [/routine|morgen/i, '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>'],
+  [/uni|lern|studi/i, '<path d="M12 5l9.5 4.5L12 14 2.5 9.5zM6.5 11.5V16c2 2 9 2 11 0v-4.5"/>'],
+];
+const ICON_GYM = ICONS[2][1];
+const ICON_STD = '<path d="M5 12.5l4.5 4.5L19 7.5"/>';
+function icon(label, std = ICON_STD) {
+  // „Tagebuch“ enthält „buch“: das genauere Stichwort zuerst
+  const hit = /tagebuch/i.test(label) ? ICONS[6] : ICONS.find(([re]) => re.test(label));
+  return `<svg class="k-icon strich" viewBox="0 0 24 24" aria-hidden="true">${hit ? hit[1] : std}</svg>`;
+}
+
 function tiles(ctx, day) {
   const { state } = ctx;
   let h = '';
   for (const g of M.habitGoals(state)) {
     const done = M.habitDone(state, g.id, day);
     h += `<button type="button" class="kachel ${done ? 'erledigt' : ''}" data-a="habit" data-id="${g.id}" data-day="${day}" aria-pressed="${done}">
-      <span class="k-titel">${esc(g.habitLabel || g.title)}</span>
-      <span class="k-sub">${done ? 'erledigt' : 'antippen = erledigt'}</span>
+      ${icon(g.habitLabel || g.title)}
+      <span><span class="k-titel">${esc(g.habitLabel || g.title)}</span>
+      <span class="k-sub">${done ? 'erledigt' : 'offen'}</span></span>
       <span class="k-haken" aria-hidden="true">${done ? '✓' : ''}</span></button>`;
   }
   for (const g of M.amountGoals(state)) {
     const n = M.amountOnDay(state, g.id, day);
     h += `<button type="button" class="kachel ${n ? 'erledigt' : ''}" data-a="amount-add" data-id="${esc(g.id)}" data-day="${day}">
-      <span class="k-titel">${esc(g.habitLabel || 'Menge')}</span>
-      <span class="k-sub">${n ? `${esc(S.fmtAmount(n))} ${esc(g.unit || '')} · + mehr` : `+ ${esc(g.unit || 'Menge')} eintragen`}</span>
+      ${icon(g.habitLabel || g.title)}
+      <span><span class="k-titel">${esc(g.habitLabel || 'Menge')}</span>
+      <span class="k-sub">${n ? `${esc(S.fmtAmount(n))} ${esc(g.unit || '')} · + mehr` : `+ ${esc(g.unit || 'Menge')} eintragen`}</span></span>
       <span class="k-haken" aria-hidden="true">${n ? '✓' : '+'}</span></button>`;
   }
   const trainingGoal = M.goals(state).find((g) => g.kind === 'training');
@@ -126,8 +146,9 @@ function tiles(ctx, day) {
   sessions.forEach((s, i) => {
     h += `<div class="kachel-wrap ${s.done ? 'erledigt' : ''}">
       <button type="button" class="kachel ${s.done ? 'erledigt' : ''}" data-a="session" data-day="${day}" data-i="${i}" aria-pressed="${s.done}">
-        <span class="k-titel">${esc(s.label)}</span>
-        <span class="k-sub">Training${s.movedFrom ? ' · verschoben' : ''}</span>
+        ${icon(s.label, ICON_GYM)}
+        <span><span class="k-titel">${esc(s.label)}</span>
+        <span class="k-sub">Training${s.movedFrom ? ' · verschoben' : ''}</span></span>
         <span class="k-haken" aria-hidden="true">${s.done ? '✓' : ''}</span></button>
       <button type="button" class="kachel-mehr" data-a="session-menu" data-day="${day}" data-i="${i}" aria-label="Optionen für ${esc(s.label)}">⋯</button>
     </div>`;
@@ -263,7 +284,7 @@ function heatmap(ctx) {
   return `<div class="abschnitt"><h2>2027 im Kalender</h2></div>
     <div class="karte"><div class="heatmap" role="group" aria-label="${act.size} aktive Tage von ${D.yearDays().length}">${months}</div>
     <div class="legende-heat"><span>weniger</span>${[0, 1, 2, 3, 4, 5].map((l) => `<span class="hm s${l}" aria-hidden="true"></span>`).join('')}<span>mehr</span></div>
-    <p class="leise klein" style="margin-top:6px">Je mehr du an einem Tag erledigst, desto dunkler das Feld. Tipp auf einen Tag für Details.</p></div>`;
+    <p class="leise klein" style="margin-top:6px">Je mehr du an einem Tag erledigst, desto kräftiger das Feld. Tipp auf einen Tag für Details.</p></div>`;
 }
 
 export function amountDialog(ctx, goalId, day) {
@@ -723,15 +744,23 @@ export function reviewDialog(ctx, q) {
   return dlgFrame(`Quartals-Check Q${q}`, body);
 }
 
+function designCard() {
+  if (!window.design) return ''; // alte index.html aus dem Cache (einmalig nach dem Update möglich)
+  const now = window.design.wahl();
+  return `<section class="karte"><h3>Design</h3>
+      <div class="modus breit" role="group" aria-label="Design" style="margin-top:10px">${[['hell', 'Hell'], ['dunkel', 'Dunkel'], ['auto', 'Wie Gerät']].map(([id, name]) =>
+        `<button type="button" class="${now === id ? 'an' : ''}" data-a="design" data-design="${id}" aria-pressed="${now === id}">${name}</button>`).join('')}</div></section>`;
+}
+
 export function settingsDialog(ctx) {
   const { sync, account, conflicts, testMode, diag } = ctx;
   const set = M.settings(ctx.state);
   if (ctx.demo) {
-    return dlgFrame('Einstellungen', `<section class="karte"><h3>Demo</h3>
+    return dlgFrame('Einstellungen', `${designCard()}<section class="karte"><h3>Demo</h3>
       <p class="leise" style="margin:6px 0 10px">In der Demo sind Konto, Sync, Notion und Backup ausgeschaltet. Deine echten Daten werden hier nicht geladen.</p>
       <button type="button" class="knopf haupt" data-a="demo-exit">Demo beenden</button></section>`);
   }
-  return dlgFrame('Einstellungen', `
+  return dlgFrame('Einstellungen', `${designCard()}
     <section class="karte"><h3>Google-Konto und Sync</h3>
       <p class="leise" style="margin:6px 0 10px">${account ? `Verbunden mit ${esc(account.email)}` : 'Noch nicht verbunden.'} · Status: ${esc(sync.text)}</p>
       <div class="knopfreihe">

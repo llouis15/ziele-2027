@@ -146,7 +146,38 @@ function diagnose() {
 }
 
 // ---------- Darstellung ----------
+// Einstiegs-Bewegung beim Öffnen, Reiterwechsel und Umschalten des Designs. Zwischendurch neu gezeichnete
+// Elemente laufen an der richtigen Stelle weiter (--v), statt von vorn zu beginnen.
+const ENTRY_MS = 1600;
+let entryStart = -Infinity;
+let entryTimer = null;
+const entryRunning = () => performance.now() - entryStart < ENTRY_MS;
+function entry() {
+  entryStart = performance.now();
+  clearTimeout(entryTimer);
+  entryTimer = setTimeout(() => {
+    // pop/auf mit entfernen, sonst starten sie erst jetzt (während .einstieg sind sie überdeckt)
+    document.querySelectorAll('#inhalt .pop, #inhalt .auf').forEach((el) => el.classList.remove('pop', 'auf'));
+    $('kopf').classList.remove('einstieg'); $('inhalt').classList.remove('einstieg');
+  }, ENTRY_MS);
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) requestAnimationFrame(countUp);
+}
+// Zahlen in den Ringen zählen in 900 ms hoch. Sucht die Elemente in jedem Bild neu, weil render() sie ersetzt.
+function countUp() {
+  const f = Math.min(1, Math.max(0, (performance.now() - entryStart - 120) / 900));
+  const e = 1 - (1 - f) ** 3;
+  document.querySelectorAll('[data-zahl]').forEach((el) => { el.textContent = `${Math.round(Number(el.dataset.zahl) * e)}${el.dataset.rest}`; });
+  if (f < 1) requestAnimationFrame(countUp);
+}
+// Kurzes Antippen-Feedback auf der frisch gezeichneten Kachel
+function pop(selector, cls = 'pop') { const el = document.querySelector(selector); if (el) el.classList.add(cls); }
+
 function render() {
+  const run = entryRunning();
+  for (const id of ['kopf', 'inhalt']) {
+    $(id).style.setProperty('--v', run ? `${-Math.round(performance.now() - entryStart)}ms` : '0ms');
+    $(id).classList.toggle('einstieg', run);
+  }
   const c = ctx();
   $('kopf').innerHTML = V.header(c);
   const views = { dashboard: V.dashboard, fokus: V.fokus, bingo: V.bingo, roadmap: V.roadmap };
@@ -395,14 +426,15 @@ const actions = {
   'heat-day': (el) => openDialog('day', el.dataset.day),
   'probe-info': () => openDialog('probe'),
   'brief': () => openDialog('brief'),
-  'timer-open': () => { timerOpen = !timerOpen; render(); },
-  'step-card': () => { stepOpen = !stepOpen; saveJSON('schrittOffen', stepOpen); render(); },
+  'timer-open': () => { timerOpen = !timerOpen; render(); pop('.timer-mehr', 'auf'); },
+  'step-card': () => { stepOpen = !stepOpen; saveJSON('schrittOffen', stepOpen); render(); pop('.schritt-karte', 'auf'); },
   'goal-steps': (el) => {
     const id = el.dataset.id;
     openGoals = openGoals.includes(id) ? openGoals.filter((x) => x !== id) : [...openGoals, id];
     openGoals = openGoals.filter((x) => M.getGoal(state, x)); // gelöschte Ziele vergessen
     saveJSON('fokusOffen', openGoals);
     render();
+    pop(`.ziel-zeile[data-id="${CSS.escape(id)}"] + .ziel-schritte`, 'auf');
   },
   'demo-open': () => { location.href = './?demo'; },
   'demo-exit': () => { location.href = './'; },
@@ -436,10 +468,21 @@ const actions = {
   'notion-done': (el) => notionDone(el.dataset.id),
   'notion-refresh': () => refreshNotion({ quiet: false }),
   'toggle-badday': () => { saveJSON(badDayKey(), !isBadDay()); render(); },
-  'habit': (el) => commit(() => M.toggleHabit(state, el.dataset.id, el.dataset.day)),
+  'design': (el) => {
+    if (!window.design.setzen(el.dataset.design)) { toast('Speichern auf diesem Gerät nicht möglich'); return; }
+    entry(); render(); renderDialog();
+    const b = document.querySelector(`[data-design="${el.dataset.design}"]`);
+    if (b) b.focus();
+  },
+  'habit': (el) => {
+    commit(() => M.toggleHabit(state, el.dataset.id, el.dataset.day));
+    pop(`.kachel.erledigt[data-a="habit"][data-id="${CSS.escape(el.dataset.id)}"]`);
+  },
   'session': (el) => {
     const s = M.sessionsForDay(state, el.dataset.day)[Number(el.dataset.i)];
-    if (s) commit(() => M.toggleSession(state, s));
+    if (!s) return;
+    commit(() => M.toggleSession(state, s));
+    pop(`.kachel.erledigt[data-a="session"][data-i="${el.dataset.i}"]`);
   },
   'session-menu': (el) => openDialog('session', { day: el.dataset.day, i: Number(el.dataset.i) }),
   'session-toggle-dlg': () => {
@@ -456,7 +499,7 @@ const actions = {
 
   'step-done': (el) => stepDone(el.dataset.id),
   'step-skip': (el) => { commit(() => M.skipStep(state, el.dataset.id)); toast('Übersprungen – morgen ist er wieder dran'); },
-  'step-timer': (el) => { T.setStep(el.dataset.id); tab = 'fokus'; saveJSON('tab', tab); render(); window.scrollTo(0, 0); },
+  'step-timer': (el) => { T.setStep(el.dataset.id); tab = 'fokus'; saveJSON('tab', tab); entry(); render(); window.scrollTo(0, 0); },
   'step-toggle': (el) => stepDone(el.dataset.id),
   'timer-step': (el) => { T.setStep(el.dataset.id); render(); window.scrollTo({ top: 0, behavior: 'smooth' }); },
   'check': (el) => {
@@ -704,6 +747,7 @@ function bindEvents() {
       tab = tabBtn.dataset.tab;
       saveJSON('tab', tab);
       showYesterday = false;
+      entry();
       render();
       window.scrollTo(0, 0);
       return;
@@ -724,7 +768,8 @@ function bindEvents() {
     const el = e.target;
     if (el.matches('[data-goal-f],[data-goal-q],[data-step-f],[data-rec-f],[data-plan-f],[data-f],[data-notion-url]')) onFieldChange(el);
   });
-  $('dlg').addEventListener('close', () => { dialog = null; });
+  // „close“ kommt verzögert: Ist inzwischen schon der nächste Dialog offen, gehört das Ereignis noch zum alten.
+  $('dlg').addEventListener('close', () => { if (!$('dlg').open) dialog = null; });
   $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) closeDialog(); }); // Klick auf den Hintergrund
   $('importFile').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) readImport(f); });
 
@@ -784,6 +829,7 @@ function init() {
   bindEvents();
   initTimer();
   applyNotionDays();
+  entry();
   render();
   if (testMode) setSync(testLabel, 'warn');
   else runSync({ allowRedirect: true });

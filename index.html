@@ -5,6 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Ziele 2027</title>
   <meta name="theme-color" content="#1B2A4A">
+  <script>
+    // Design (hell/dunkel) vor dem ersten Zeichnen setzen, damit nichts aufblitzt. Wahl gilt nur für dieses Gerät.
+    (function () {
+      var KEY = 'ziele2027:design', mq = window.matchMedia('(prefers-color-scheme: dark)');
+      function wahl() { try { var v = localStorage.getItem(KEY); return v === 'hell' || v === 'dunkel' ? v : 'auto'; } catch (e) { return 'auto'; } }
+      function anwenden() {
+        var w = wahl(), dunkel = w === 'dunkel' || (w === 'auto' && mq.matches);
+        document.documentElement.dataset.theme = dunkel ? 'dark' : 'light';
+        document.querySelector('meta[name="theme-color"]').content = dunkel ? '#0D1833' : '#1B2A4A';
+      }
+      if (mq.addEventListener) mq.addEventListener('change', anwenden);
+      window.design = { wahl: wahl, setzen: function (v) { try { localStorage.setItem(KEY, v); } catch (e) { return false; } anwenden(); return true; } };
+      anwenden();
+    })();
+  </script>
+  <style>:root[data-theme="dark"] { background: #0D1833; }</style>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -14,7 +30,7 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -23,10 +39,10 @@
   <main id="inhalt" class="inhalt"></main>
 
   <nav class="reiter" aria-label="Bereiche der App">
-    <button type="button" data-tab="dashboard"><span class="reiter-icon" aria-hidden="true">◉</span>Dashboard</button>
-    <button type="button" data-tab="fokus"><span class="reiter-icon" aria-hidden="true">▤</span>Bereiche</button>
-    <button type="button" data-tab="bingo"><span class="reiter-icon" aria-hidden="true">▦</span>Bingo</button>
-    <button type="button" data-tab="roadmap"><span class="reiter-icon" aria-hidden="true">➝</span>Roadmap</button>
+    <button type="button" data-tab="dashboard"><svg class="reiter-icon strich" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path d="M9.5 20.5v-6h5v6"/></svg>Heute</button>
+    <button type="button" data-tab="fokus"><svg class="reiter-icon strich" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l8.5 4.5-8.5 4.5L3.5 8z"/><path d="M3.5 12.2l8.5 4.5 8.5-4.5"/><path d="M3.5 16.2l8.5 4.5 8.5-4.5"/></svg>Bereiche</button>
+    <button type="button" data-tab="bingo"><svg class="reiter-icon strich" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16"/></svg>Bingo</button>
+    <button type="button" data-tab="roadmap"><svg class="reiter-icon strich" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20.5v-17M5 4.5h12.5l-2.5 4 2.5 4H5"/></svg>Roadmap</button>
   </nav>
 
   <dialog id="dlg" class="dlg" aria-labelledby="dlgTitel">

@@ -4,12 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Datenschutz – Ziele 2027</title>
+  <script>
+    (function () {
+      var v = null; try { v = localStorage.getItem('ziele2027:design'); } catch (e) { /* egal */ }
+      if (v === 'dunkel' || (v !== 'hell' && window.matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    })();
+  </script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="kopf">
-    <div class="jahr">Datenschutz</div>
-    <div class="wort">ZIELE 2027</div>
+    <div class="kopf-innen"><div class="jahr">Datenschutz</div><div class="wort">ZIELE 2027</div></div>
   </header>
   <main class="inhalt">
     <section class="karte">
