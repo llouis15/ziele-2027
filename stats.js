@@ -170,8 +170,13 @@ function baseProgress(state, g, t, cache) {
   switch (g.kind) {
     case 'gewohnheit': {
       let n = 0;
-      for (const h of list(state, 'habitLog')) if (h.goalId === g.id && h.done && inYear(h.day)) n++;
-      return { pct: Math.min(100, (n / HABIT_TARGET_DAYS) * 100), text: `${n} von ${HABIT_TARGET_DAYS} Tagen` };
+      let min = 0;
+      for (const h of list(state, 'habitLog')) {
+        if (h.goalId !== g.id || !inYear(h.day)) continue;
+        if (h.done) n++;
+        min += h.minutes || 0;
+      }
+      return { pct: Math.min(100, (n / HABIT_TARGET_DAYS) * 100), text: `${n} von ${HABIT_TARGET_DAYS} Tagen${min ? ` · ${min < 60 ? `${min} Min.` : `${fmtAmount(Math.round(min / 6) / 10)} Std.`}` : ''}` };
     }
     case 'training': {
       const ts = cache.training || (cache.training = trainingStats(state, t));

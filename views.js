@@ -117,12 +117,15 @@ function tiles(ctx, day) {
   for (const g of M.habitGoals(state)) {
     const done = M.habitDone(state, g.id, day);
     const subs = M.habitSubs(g);
+    const need = M.habitMinutes(g);
+    const min = need ? M.minutesOnDay(state, g.id, day) : 0;
+    const win = need ? 'minutes-open' : M.hasHabitDialog(g) ? 'habit-open' : '';
     const part = subs.filter((s) => M.subDone(state, g, day, s.id)).length;
-    h += `<button type="button" class="kachel ${done ? 'erledigt' : ''}" data-a="${M.hasHabitDialog(g) ? 'habit-open' : 'habit'}" data-id="${g.id}" data-day="${day}" ${M.hasHabitDialog(g) ? 'aria-haspopup="dialog"' : `aria-pressed="${done}"`}>
+    h += `<button type="button" class="kachel ${done ? 'erledigt' : ''}" data-a="${win || 'habit'}" data-id="${g.id}" data-day="${day}" ${win ? 'aria-haspopup="dialog"' : `aria-pressed="${done}"`}>
       ${icon(g.habitLabel || g.title)}
       <span><span class="k-titel">${esc(g.habitLabel || g.title)}</span>
-      <span class="k-sub">${done ? 'erledigt' : part ? `${part} von ${subs.length}` : 'offen'}</span></span>
-      <span class="k-haken" aria-hidden="true">${done ? '✓' : ''}</span></button>`;
+      <span class="k-sub">${min ? `${min}${done ? '' : ` von ${need}`} Min. · + mehr` : done ? 'erledigt' : need ? '+ Minuten eintragen' : part ? `${part} von ${subs.length}` : 'offen'}</span></span>
+      <span class="k-haken" aria-hidden="true">${done ? '✓' : need ? '+' : ''}</span></button>`;
   }
   for (const g of M.amountGoals(state)) {
     const n = M.amountOnDay(state, g.id, day);
@@ -279,6 +282,28 @@ function heatmap(ctx) {
     <p class="leise klein" style="margin-top:6px">Je mehr du an einem Tag erledigst, desto kräftiger das Feld. Tipp auf einen Tag für Details.</p></div>`;
 }
 
+// Auswahlrad zum Wischen wie beim iPhone-Timer. app.js stellt den Startwert ein und liest den Wert in der Mitte.
+function wheel(cols, unit) {
+  return `<div class="rad">${cols.map((c) => `${c.before || ''}<div class="rad-spalte" data-rad="${c.name}" data-min="${c.min}" data-start="${c.start}" tabindex="0" role="spinbutton" aria-label="${esc(c.label)}" aria-valuemin="${c.min}" aria-valuemax="${c.max}" aria-valuenow="${c.start}">${Array.from({ length: c.max - c.min + 1 }, (_, i) => `<div data-a="rad-item" data-i="${i}">${c.min + i}</div>`).join('')}</div>`).join('')}<span class="rad-einheit">${esc(unit)}</span></div>`;
+}
+
+export function minutesDialog(ctx, { id, day }) {
+  const { state, t } = ctx;
+  const g = M.habitGoals(state).find((x) => x.id === id);
+  if (!g) return '';
+  const need = M.habitMinutes(g);
+  const sum = M.minutesOnDay(state, g.id, day);
+  const done = M.habitDone(state, g.id, day);
+  return dlgFrame(`${g.habitLabel || g.title} eintragen`, `
+    <p class="leise">${esc(D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' }))}${sum ? ` · bisher ${sum} Min.` : done ? ' · erledigt' : ''}</p>
+    <form class="formular" data-form="minutes-add" data-goal="${esc(g.id)}" data-day="${day}">
+      ${wheel([{ name: 'min', min: 1, max: 180, start: Math.min(180, Math.max(1, need)), label: 'Minuten' }], 'Min.')}
+      <button type="submit" class="knopf haupt">${sum ? 'Dazuzählen' : 'Eintragen'}</button>
+    </form>
+    <p class="leise klein" style="margin-top:10px">Zählt ab ${need} Minuten am Tag. ${esc(S.goalProgress(state, g, t).text)}</p>
+    ${sum || done ? `<button type="button" class="link klein" data-a="minutes-reset" data-id="${esc(g.id)}" data-day="${day}">Eintrag für diesen Tag löschen</button>` : ''}`);
+}
+
 export function amountDialog(ctx, goalId, day, run = '') {
   const g = M.getGoal(ctx.state, goalId);
   if (!g) return dlgFrame('Eintragen', '<p>Dieses Ziel gibt es nicht mehr.</p>');
@@ -287,7 +312,9 @@ export function amountDialog(ctx, goalId, day, run = '') {
   return dlgFrame(`${g.habitLabel || 'Menge'} eintragen`, `
     <p class="leise" style="margin-bottom:10px">${esc(D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' }))}${today ? ` · bisher ${esc(S.fmtAmount(today))} ${esc(g.unit || '')}` : ''}</p>
     <form class="formular" data-form="amount-quick" data-goal="${esc(g.id)}" data-day="${day}" data-run="${esc(run)}">
-      <label class="feld">Wie viel${g.unit ? ` (${esc(g.unit)})` : ''}?<input name="amount" required inputmode="decimal" autocomplete="off" placeholder="z. B. 5,5"></label>
+      ${/^(km|kilometer)$/i.test((g.unit || '').trim())
+    ? wheel([{ name: 'ganz', min: 0, max: 60, start: 5, label: 'Kilometer' }, { name: 'zehntel', min: 0, max: 9, start: 0, label: 'Zehntel', before: '<span class="rad-komma">,</span>' }], 'km')
+    : `<label class="feld">Wie viel${g.unit ? ` (${esc(g.unit)})` : ''}?<input name="amount" required inputmode="decimal" autocomplete="off" placeholder="z. B. 5,5"></label>`}
       <button type="submit" class="knopf haupt">Eintragen</button>
     </form>
     <p class="leise klein" style="margin-top:10px">${esc(p.text)}</p>`);
@@ -830,6 +857,7 @@ export function goalDialog(ctx, goalId) {
     </div>
     ${freq ? `<label class="feld">Frage beim Check<input data-goal-f="question" data-id="${g.id}" value="${esc(g.question || '')}" maxlength="120"></label>` : ''}
     ${g.kind === 'gewohnheit' || g.kind === 'menge' ? `<label class="feld">Kurzname auf der Kachel<input data-goal-f="habitLabel" data-id="${g.id}" value="${esc(g.habitLabel || '')}" maxlength="30" placeholder="${g.kind === 'menge' ? 'z. B. Laufen' : ''}"></label>` : ''}
+    ${g.kind === 'gewohnheit' && !M.habitSubs(g).length ? `<label class="feld">Minuten pro Tag (0 = nur abhaken)<input data-goal-f="minMinutes" data-id="${g.id}" value="${M.habitMinutes(g)}" inputmode="numeric" maxlength="3"></label>` : ''}
     ${g.kind === 'gewohnheit' ? `<button type="button" class="link klein" data-a="habit-open" data-edit="1" data-id="${esc(g.id)}" data-day="${t}">Unterpunkte bearbeiten (${M.habitSubs(g).length})</button>` : ''}
     ${g.kind === 'menge' ? `<div class="zweispaltig">
       <label class="feld">Ziel fürs Jahr<input data-goal-f="target" data-id="${g.id}" value="${g.target ? esc(S.fmtAmount(g.target).replace(/\./g, '')) : ''}" inputmode="decimal" placeholder="z. B. 500"></label>

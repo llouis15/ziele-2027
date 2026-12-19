@@ -158,6 +158,21 @@ export function toggleHabit(state, goalId, day) {
   upsert(state, 'habitLog', `${goalId}|${day}`, { goalId, day, done, subs: null });
   return done;
 }
+// Gewohnheit in Minuten (z. B. Lesen): erledigt, sobald die Tagessumme minMinutes erreicht. 0 = nur abhaken.
+export function habitMinutes(g) {
+  if (habitSubs(g).length) return 0;
+  return g.minMinutes ?? (/\blesen\b/i.test(g.habitLabel || '') ? 10 : 0);
+}
+export function minutesOnDay(state, goalId, day) {
+  const e = get(state, 'habitLog', `${goalId}|${day}`);
+  return (e && e.minutes) || 0;
+}
+export function addMinutes(state, g, day, n) {
+  const ticked = habitDone(state, g.id, day) && !minutesOnDay(state, g.id, day); // schon ohne Minuten abgehakt: bleibt
+  const minutes = Math.min(1440, minutesOnDay(state, g.id, day) + n);
+  upsert(state, 'habitLog', `${g.id}|${day}`, { goalId: g.id, day, minutes, done: ticked || minutes >= habitMinutes(g) });
+}
+export function resetMinutes(state, goalId, day) { upsert(state, 'habitLog', `${goalId}|${day}`, { goalId, day, minutes: 0, done: false }); }
 // Unterpunkte (z. B. einer Routine) liegen am Ziel, die Haken des Tages im habitLog.
 // done heißt: alle Unterpunkte sind abgehakt. Serien und Auswertungen brauchen deshalb nur done.
 export function habitSubs(g) { return (g && g.subs) || []; }

@@ -127,4 +127,18 @@ export function runTrainingTests(ok) {
   M.setHabitSubs(h, r.id, M.habitSubs(goal()).filter((x) => x.id !== 'c3'), T);
   ok(M.habitDone(h, r.id, T) && M.toggleSub(h, goal(), T, 'a1') === false && !M.habitDone(h, r.id, T), 'Routine: Unterpunkt löschen und Haken zurücknehmen');
   ok(validateState(h) === null && validateState({ ...h, collections: { ...h.collections, goals: { g: { ...goal(), subs: [{ id: 'a"', text: 1 }] } } } }) !== null, 'Routine: Daten werden geprüft');
+
+  // ---- Gewohnheit in Minuten ----
+  const l = M.addGoal(h, { areaId: r.areaId, title: 'Y', kind: 'gewohnheit', habitLabel: 'Lesen' }, '2026-12-12');
+  const L = () => get(h, 'goals', l.id);
+  ok(M.habitMinutes(L()) === 10 && M.habitMinutes({ habitLabel: 'Tagebuch' }) === 0 && M.habitMinutes({ habitLabel: 'Tagebuch', minMinutes: 5 }) === 5, 'Minuten: Lesen zählt ab 10, andere nur auf Wunsch');
+  M.addMinutes(h, L(), T, 6);
+  ok(!M.habitDone(h, l.id, T) && M.minutesOnDay(h, l.id, T) === 6, 'Minuten: unter 10 noch nicht erledigt');
+  M.addMinutes(h, L(), T, 5);
+  M.toggleHabit(h, l.id, Y);
+  M.addMinutes(h, L(), Y, 3);
+  ok(M.habitDone(h, l.id, T) && M.habitDone(h, l.id, Y), 'Minuten: Summe zählt, frühere Haken bleiben');
+  ok(S.goalProgress(h, L(), T).text.endsWith('14 Min.') && validateState(h) === null, 'Minuten: Summe im Fortschritt');
+  M.resetMinutes(h, l.id, T);
+  ok(!M.habitDone(h, l.id, T) && M.minutesOnDay(h, l.id, T) === 0, 'Minuten: Eintrag löschen');
 }

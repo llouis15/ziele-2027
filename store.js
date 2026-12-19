@@ -161,6 +161,8 @@ export function validateState(data) {
         if (e[k] != null && typeof e[k] !== 'string') return `Text in ${name} ist beschädigt.`;
       }
       if (e.quarters != null && (!Array.isArray(e.quarters) || !e.quarters.every((q) => [1, 2, 3, 4].includes(q)))) return 'Quartalsangabe ist beschädigt.';
+      if (e.minMinutes != null && !(Number.isInteger(e.minMinutes) && e.minMinutes >= 0 && e.minMinutes <= 600)) return 'Minuten eines Ziels sind beschädigt.';
+      if (e.minutes != null && !(Number.isInteger(e.minutes) && e.minutes >= 0 && e.minutes <= 1440)) return 'Minuten-Eintrag ist beschädigt.';
       if (e.subs != null) {
         const okSub = (x) => (name === 'goals' ? x && ID_RE.test(String(x.id)) && typeof x.text === 'string' : ID_RE.test(String(x)));
         if (!Array.isArray(e.subs) || !e.subs.every(okSub)) return 'Unterpunkte sind beschädigt.';

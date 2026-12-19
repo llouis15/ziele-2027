@@ -256,6 +256,18 @@ svg.strich { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap
 .dlg-kopf h2 { font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
 .dlg-zu { border: 1px solid var(--rand); background: var(--karte); color: var(--text); border-radius: 50%; width: 44px; height: 44px; flex: none; font-size: 18px; }
 .dlg-kopf h2 { flex: 1; min-width: 0; }
+/* Auswahlrad: 5 Zeilen à 40 px (RAD_H in app.js), der Wert steht in der Mitte */
+.rad { position: relative; display: flex; justify-content: center; align-items: center; gap: 4px; height: 200px; margin: 6px 0 12px; }
+.rad::before { content: ''; position: absolute; inset: 80px 0; border-radius: 12px; background: var(--hellblau-2); }
+.rad-spalte {
+  position: relative; width: 84px; height: 200px; padding: 80px 0; overflow-y: scroll; scroll-snap-type: y mandatory; overscroll-behavior: contain; touch-action: pan-y;
+  scrollbar-width: none; text-align: center; font-variant-numeric: tabular-nums; border-radius: 12px; cursor: grab;
+  -webkit-mask-image: linear-gradient(transparent, #000 40%, #000 60%, transparent); mask-image: linear-gradient(transparent, #000 40%, #000 60%, transparent);
+}
+.rad-spalte::-webkit-scrollbar { display: none; }
+.rad-spalte > div { height: 40px; line-height: 40px; font-size: 20px; color: var(--text-leise); scroll-snap-align: center; user-select: none; -webkit-user-select: none; }
+.rad-spalte > div.an { font-size: 24px; font-weight: 700; color: var(--text); }
+.rad-komma, .rad-einheit { position: relative; font-size: 20px; font-weight: 700; }
 .dlg-stift { display: grid; place-items: center; }
 .dlg-stift svg { width: 20px; height: 20px; }
 .dlg-inhalt { padding: 14px 16px 18px; }

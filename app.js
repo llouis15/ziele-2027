@@ -338,6 +338,9 @@ function renderDialog() {
   else if (kind === 'habit') {
     html = V.habitDialog(c, arg);
     if (!html) { closeDialog(); return; }
+  } else if (kind === 'minutes') {
+    html = V.minutesDialog(c, arg);
+    if (!html) { closeDialog(); return; }
   } else if (kind === 'amount') html = V.amountDialog(c, arg.id, arg.day, arg.run);
   else if (kind === 'probe') html = V.probeDialog(c);
   else if (kind === 'brief') html = V.briefDialog(c, arg === 'fehler');
@@ -346,13 +349,44 @@ function renderDialog() {
   const scroll = $('dlg').scrollTop;
   box.innerHTML = html;
   $('dlg').scrollTop = scroll;
+  if ($('dlg').open) startWheels();
+}
+
+// ---------- Auswahlrad ----------
+const RAD_H = 40; // Zeilenhöhe, siehe .rad-spalte in styles.css
+const radIndex = (c) => Math.max(0, Math.min(c.children.length - 1, Math.round(c.scrollTop / RAD_H)));
+function radValue(form, name) {
+  const c = form.querySelector(`[data-rad="${name}"]`);
+  return Number(c.dataset.min) + radIndex(c);
+}
+function radMark(c) {
+  const i = radIndex(c);
+  const old = c.querySelector('.an');
+  if (old === c.children[i]) return;
+  if (old) old.classList.remove('an');
+  c.children[i].classList.add('an');
+  c.setAttribute('aria-valuenow', Number(c.dataset.min) + i);
+}
+// Erst im sichtbaren Fenster möglich: vorher lässt sich nicht scrollen
+function startWheels() {
+  for (const c of document.querySelectorAll('#dlgInhalt [data-rad]')) {
+    c.scrollTop = (Number(c.dataset.start) - Number(c.dataset.min)) * RAD_H;
+    radMark(c);
+    c.addEventListener('scroll', () => radMark(c), { passive: true });
+    c.addEventListener('keydown', (e) => {
+      const step = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      c.scrollTop = (radIndex(c) + step) * RAD_H;
+    });
+  }
 }
 
 function openDialog(kind, arg) {
   dialog = { kind, arg };
   renderDialog();
   const d = $('dlg');
-  if (!d.open) { d.showModal(); d.scrollTop = 0; }
+  if (!d.open) { d.showModal(); d.scrollTop = 0; startWheels(); }
 }
 
 // Unterpunkte der geöffneten Routine ändern
@@ -686,6 +720,9 @@ const actions = {
     commit(() => M.toggleHabit(state, el.dataset.id, el.dataset.day));
     pop(`.kachel.erledigt[data-a="habit"][data-id="${CSS.escape(el.dataset.id)}"]`);
   },
+  'rad-item': (el) => { el.parentElement.scrollTop = Number(el.dataset.i) * RAD_H; }, // ohne Animation: sonst nähme ein schnelles „Eintragen“ die alte Zahl
+  'minutes-open': (el) => openDialog('minutes', { id: el.dataset.id, day: el.dataset.day }),
+  'minutes-reset': (el) => { commit(() => M.resetMinutes(state, el.dataset.id, el.dataset.day)); toast('Eintrag gelöscht'); },
   'habit-open': (el) => openDialog('habit', { id: el.dataset.id, day: el.dataset.day, edit: !!el.dataset.edit }),
   'habit-edit': () => {
     const input = document.querySelector('#dlgInhalt [data-form="sub-add"] input');
@@ -835,9 +872,18 @@ const forms = {
     const inp = document.querySelector('[data-form="dlg-step-add"] input[name="text"]');
     if (inp) inp.focus();
   },
+  'minutes-add': (f) => {
+    const g = M.getGoal(state, f.dataset.goal);
+    if (!g) return;
+    const n = radValue(f, 'min');
+    commit(() => M.addMinutes(state, g, f.dataset.day, n), { redrawDialog: false });
+    closeDialog();
+    toast(`${n} ${n === 1 ? 'Minute' : 'Minuten'} eingetragen`);
+    pop(`.kachel.erledigt[data-a="minutes-open"][data-id="${CSS.escape(g.id)}"]`);
+  },
   'amount-quick': (f) => {
-    const n = parseAmount(f.amount.value);
-    if (n == null) { toast('Bitte eine Zahl größer 0 eingeben, z. B. 5,5'); return; }
+    const n = f.amount ? parseAmount(f.amount.value) : radValue(f, 'ganz') + radValue(f, 'zehntel') / 10 || null;
+    if (n == null) { toast(f.amount ? 'Bitte eine Zahl größer 0 eingeben, z. B. 5,5' : 'Bitte mehr als 0 km einstellen'); return; }
     commit(() => M.addAmount(state, f.dataset.goal, f.dataset.day, n, f.dataset.run || ''));
     closeDialog();
     const g = M.getGoal(state, f.dataset.goal);
@@ -937,6 +983,10 @@ function onFieldChange(el) {
     if (f === 'target') {
       v = v === '' ? 0 : parseAmount(v);
       if (v == null) { toast('Bitte eine Zahl eingeben, z. B. 500'); return; }
+    }
+    if (f === 'minMinutes') {
+      v = Number(v || 0);
+      if (!Number.isInteger(v) || v < 0 || v > 180) { toast('Bitte eine ganze Zahl von 0 bis 180 eingeben'); return; }
     }
     commit(() => M.updateGoal(state, id, { [f]: v }), { redrawDialog: f === 'kind' });
   } else if (el.dataset.goalQ) {
