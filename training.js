@@ -10,7 +10,7 @@ const FRESH_MS = 10 * 60_000;
 export function cached() { return { events: [], at: 0, triedAt: 0, error: '', ...loadJSON('training', {}) }; }
 let gen = 0; // zählt clear(): eine Antwort, die nach dem Abmelden ankommt, wird verworfen
 export function clear() { gen++; saveJSON('training', {}); }
-export function due() { return Date.now() - cached().triedAt > FRESH_MS; }
+export function due() { const c = cached(); return Date.now() - c.triedAt > (c.error ? 60_000 : FRESH_MS); } // nach einem Fehler schneller wieder
 export function fresh() { return Date.now() - cached().at <= FRESH_MS; }
 
 const HANDBALL = /handball|\u{1F93E}/iu;
@@ -43,7 +43,7 @@ export async function refresh(url, token) {
     saveJSON('training', { events: clean(d.events), at: Date.now(), triedAt: Date.now(), error: '' });
   } catch (e) {
     if (mine !== gen) return;
-    const error = /Unbekannte Aktion/.test(e.message) ? 'Das Google-Skript kennt den Kalender noch nicht. Bitte dort den neuen Code einfügen und eine neue Version bereitstellen.' : e.message;
+    const error = /Unbekannte Aktion/.test(e.message) ? `Unter der Adresse, die diese App aufruft (Ende: …${url.slice(-13, -5)}/exec), läuft noch der alte Code. Bitte im Google-Skript unter „Bereitstellungen verwalten“ genau diese Bereitstellung auf „Neue Version“ stellen.` : e.message;
     saveJSON('training', { ...cached(), triedAt: Date.now(), error });
     throw new Error(error);
   }

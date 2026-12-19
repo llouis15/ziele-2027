@@ -578,7 +578,7 @@ function planCard(ctx) {
   }).join('');
   return `<section class="karte" aria-label="Trainings diese Woche"><div class="abschnitt" style="margin:0 0 4px"><h3>Diese Woche${must.length ? ` <span class="leise klein">${must.filter((s) => s.done).length} von ${must.length}</span>` : ''}</h3>
     ${on ? `<button type="button" class="link klein" data-a="cal-refresh" aria-label="Kalender neu laden">${cal.loading ? 'lädt …' : `↻ ${cal.at ? clock(cal.at) : 'laden'}`}</button>` : ''}</div>
-    ${wants && cal.error ? `<p class="hinweis-fehler klein">Kalender: ${esc(cal.error)}</p>` : ''}
+    ${wants && cal.error ? `<p class="hinweis-fehler klein">Kalender nicht geladen. ${esc(cal.error)}${list.length ? `<br><b>Unten siehst du ${on ? `den Stand von ${cal.at ? new Date(cal.at).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'früher'}` : 'solange deinen Wochenplan aus der App, nicht den Kalender'}.</b>` : ''}</p>` : ''}
     ${rows || struck ? `<ul class="schritt-liste plan-liste">${rows}${struck}</ul>` : early ? '<p class="leise">Gezählt wird ab 1. Januar 2027. Dann stehen hier deine Trainings.</p>' : on && !cal.error ? `<p class="leise">${cal.at ? 'Diese Woche steht kein Training im Kalender.' : 'Der Kalender wird noch geladen.'}</p>` : ''}</section>`;
 }
 
