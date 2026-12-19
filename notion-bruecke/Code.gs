@@ -1,13 +1,15 @@
 /**
- * Notion-Brücke für Ziele 2027
+ * Brücke für Ziele 2027: Notion-Aufgaben, Morning Brief und WHOOP
  * Läuft als Google Apps Script im eigenen Google-Konto. Die Web-App schickt ihren Google-Zugangsschlüssel mit;
- * das Skript prüft, dass er zu dieser App und zum erlaubten Konto gehört, und spricht erst dann mit Notion.
+ * das Skript prüft, dass er zu dieser App und zum erlaubten Konto gehört, und spricht erst dann mit Notion oder WHOOP.
  *
  * Einrichten (Projekteinstellungen → Script-Eigenschaften):
  *   NOTION_TOKEN   = Secret der Notion-Integration (nur hier, nirgends sonst)
  *   ALLOWED_EMAIL  = das eigene Google-Konto
  *   DATABASE_ID    = ID der Notion-Datenbank „Aufgaben“ (32 Zeichen aus dem Datenbank-Link)
  *   BRIEF_PAGE_ID  = (optional) ID der Notion-Seite, auf die der Morning Brief jeden Morgen geschrieben wird
+ *   WHOOP_CLIENT_ID, WHOOP_CLIENT_SECRET = (optional) aus developer-dashboard.whoop.com (nur hier, nirgends sonst)
+ *   WHOOP_TOKENS   = legt das Skript nach dem Verbinden selbst an, nicht anfassen
  * Bereitstellen: Bereitstellen → Neue Bereitstellung → Typ „Web-App“, Ausführen als „Ich“, Zugriff „Jeder“.
  * Hinweis: „Jeder“ heißt nur, dass Anfragen ankommen dürfen. Ohne gültigen Schlüssel der eigenen App passiert nichts.
  */
@@ -25,6 +27,9 @@ function doPost(e) {
     if (req.action === 'list') out = listTasks_(today);
     else if (req.action === 'done') out = setDone_(req.id, today, false);
     else if (req.action === 'undo') out = setDone_(req.id, today, true, req.prev);
+    else if (req.action === 'whoop') out = whoopData_();
+    else if (req.action === 'whoop-connect') out = whoopConnect_(req.self);
+    else if (req.action === 'whoop-disconnect') out = whoopDisconnect_();
     else throw new Error('Unbekannte Aktion');
   } catch (err) {
     out = { ok: false, error: String((err && err.message) || err) };
@@ -32,7 +37,9 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function doGet() {
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.state && (p.code || p.error)) return whoopCallback_(p); // Rückkehr von der WHOOP-Anmeldung
   return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Bitte über die Ziele-App aufrufen.' }))
     .setMimeType(ContentService.MimeType.JSON);
 }
@@ -190,4 +197,161 @@ function setDone_(id, today, undo, prev) {
     : { Status: { status: { name: 'Erledigt' } }, 'Erledigt am': { date: { start: today } } };
   notion_('patch', 'pages/' + id, { properties: props });
   return { ok: true, prev: before === 'Erledigt' ? '' : before };
+}
+
+// ---------- WHOOP (nur lesen) ----------
+// Werte werden nicht gespeichert, sondern bei jeder Anfrage frisch geholt und durchgereicht (WHOOP-Bedingungen).
+// Dauerhaft liegt hier nur der Zugangsschlüssel. Der Erneuerungsschlüssel gilt immer nur einmal, daher die Sperre.
+const WHOOP_AUTH = 'https://api.prod.whoop.com/oauth/oauth2/auth';
+const WHOOP_TOKEN = 'https://api.prod.whoop.com/oauth/oauth2/token';
+const WHOOP_API = 'https://api.prod.whoop.com/developer/v2/';
+const WHOOP_SCOPES = 'read:recovery read:cycles read:sleep read:workout offline';
+const APP_URL = 'https://llouis15.github.io/ziele-2027/';
+const SELF_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]{20,}\/exec$/;
+
+function whoopClient_() {
+  const p = PropertiesService.getScriptProperties();
+  const id = (p.getProperty('WHOOP_CLIENT_ID') || '').trim();
+  const secret = (p.getProperty('WHOOP_CLIENT_SECRET') || '').trim();
+  if (!id || !secret) throw new Error('In der Brücke fehlt WHOOP_CLIENT_ID oder WHOOP_CLIENT_SECRET.');
+  return { id: id, secret: secret };
+}
+
+// Adresse der WHOOP-Anmeldung. state ist einmalig und 15 Minuten gültig, damit niemand ein fremdes Konto unterschieben kann.
+function whoopConnect_(self) {
+  if (!SELF_RE.test(self || '')) throw new Error('Die Adresse der Brücke stimmt nicht.');
+  const client = whoopClient_();
+  const state = Utilities.getUuid().replace(/-/g, '');
+  CacheService.getScriptCache().put('whoop_' + state, self, 900);
+  const q = { response_type: 'code', client_id: client.id, redirect_uri: self, scope: WHOOP_SCOPES, state: state };
+  return { ok: true, url: WHOOP_AUTH + '?' + Object.keys(q).map(function (k) { return k + '=' + encodeURIComponent(q[k]); }).join('&') };
+}
+
+function whoopCallback_(p) {
+  let text = 'WHOOP ist verbunden.';
+  try {
+    const cache = CacheService.getScriptCache();
+    const key = 'whoop_' + String(p.state).slice(0, 64);
+    const self = cache.get(key);
+    if (!self) throw new Error('Die Anmeldung ist abgelaufen. Bitte in der App noch einmal auf „Mit WHOOP verbinden“ tippen.');
+    cache.remove(key);
+    if (p.error || !p.code) throw new Error('WHOOP hat den Zugriff nicht erlaubt.');
+    const lock = whoopLock_();
+    try { whoopToken_({ grant_type: 'authorization_code', code: p.code, redirect_uri: self }); } finally { lock.releaseLock(); }
+  } catch (err) {
+    text = String((err && err.message) || err);
+  }
+  const safe = text.replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
+  return HtmlService.createHtmlOutput('<div style="font:18px/1.5 system-ui,sans-serif;max-width:420px;margin:60px auto;padding:0 20px;color:#14213F">'
+    + '<h2 style="margin:0 0 8px">' + safe + '</h2><p>Schließ dieses Fenster oder geh <a target="_top" href="' + APP_URL + '">zurück zur Ziele-App</a>.</p></div>')
+    .setTitle('Ziele 2027').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+function whoopLock_() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('Die Brücke ist gerade beschäftigt. Bitte gleich noch einmal.');
+  return lock;
+}
+
+// Schlüssel holen oder erneuern und sofort sichern. Nur innerhalb der Sperre aufrufen.
+function whoopToken_(params) {
+  const client = whoopClient_();
+  const body = { client_id: client.id, client_secret: client.secret };
+  Object.keys(params).forEach(function (k) { body[k] = params[k]; });
+  let res;
+  try { res = UrlFetchApp.fetch(WHOOP_TOKEN, { method: 'post', payload: body, muteHttpExceptions: true }); } catch (err) { throw new Error('WHOOP ist gerade nicht erreichbar.'); }
+  const code = res.getResponseCode();
+  const props = PropertiesService.getScriptProperties();
+  let data = {};
+  try { data = JSON.parse(res.getContentText() || '{}'); } catch (err) { /* keine JSON-Antwort */ }
+  if (code !== 200 || !data.access_token) {
+    // Nur eine eindeutige Absage von WHOOP löscht die Verbindung, keine Störung dazwischen
+    if (params.grant_type === 'refresh_token' && (code === 400 || code === 401) && data.error && data.error !== 'invalid_client') {
+      props.deleteProperty('WHOOP_TOKENS'); // Schlüssel verbraucht oder Zugriff entzogen: neu verbinden
+      return null;
+    }
+    throw new Error(data.error === 'invalid_client'
+      ? 'WHOOP lehnt die Zugangsdaten ab. Stimmen WHOOP_CLIENT_ID und WHOOP_CLIENT_SECRET?' : 'WHOOP-Anmeldung fehlgeschlagen (Fehler ' + code + ').');
+  }
+  const t = { access: data.access_token, refresh: data.refresh_token || params.refresh_token || '', exp: Date.now() + Number(data.expires_in || 3600) * 1000 };
+  props.setProperty('WHOOP_TOKENS', JSON.stringify(t));
+  return t;
+}
+
+// Gültiger Schlüssel oder null (nicht verbunden). stale: dieser Schlüssel wurde gerade abgelehnt.
+function whoopAccess_(stale) {
+  const read = function () { return JSON.parse(PropertiesService.getScriptProperties().getProperty('WHOOP_TOKENS') || 'null'); };
+  const good = function (t) { return t && t.access !== stale && t.exp > Date.now() + 60000; };
+  let t = read();
+  if (!t) return null;
+  if (good(t)) return t.access;
+  const lock = whoopLock_();
+  try {
+    t = read(); // ein zweites Gerät kann inzwischen erneuert haben
+    if (!t) return null;
+    if (good(t)) return t.access;
+    if (!t.refresh) { PropertiesService.getScriptProperties().deleteProperty('WHOOP_TOKENS'); return null; }
+    t = whoopToken_({ grant_type: 'refresh_token', refresh_token: t.refresh, scope: 'offline' });
+    return t ? t.access : null;
+  } finally { lock.releaseLock(); }
+}
+
+function whoopData_() {
+  whoopClient_();
+  let access = whoopAccess_();
+  if (!access) return { ok: true, connected: false };
+  const since = encodeURIComponent(new Date(Date.now() - 30 * 86400000).toISOString());
+  const paths = ['recovery?limit=3', 'activity/sleep?limit=5', 'cycle?limit=1', 'activity/workout?limit=25&start=' + since];
+  const load = function () {
+    try {
+      return UrlFetchApp.fetchAll(paths.map(function (p) {
+        return { url: WHOOP_API + p, headers: { Authorization: 'Bearer ' + access }, muteHttpExceptions: true };
+      }));
+    } catch (err) { throw new Error('WHOOP ist gerade nicht erreichbar.'); }
+  };
+  let res = load();
+  if (res.some(function (r) { return r.getResponseCode() === 401; })) {
+    access = whoopAccess_(access);
+    if (!access) return { ok: true, connected: false };
+    res = load();
+  }
+  const bad = res.filter(function (r) { return r.getResponseCode() !== 200; });
+  if (bad.length === res.length) {
+    const c = bad[0].getResponseCode();
+    throw new Error(c === 429 ? 'WHOOP braucht eine kurze Pause. Bitte in ein paar Minuten noch einmal.' : 'WHOOP antwortet gerade nicht (Fehler ' + c + ').');
+  }
+  const rec = res.map(function (r) { return r.getResponseCode() === 200 ? JSON.parse(r.getContentText()).records || [] : []; });
+  return {
+    ok: true, connected: true, partial: bad.length > 0,
+    recoveries: rec[0].map(function (r) {
+      const s = r.score || {};
+      return { sleepId: r.sleep_id, state: r.score_state, score: s.recovery_score, hrv: s.hrv_rmssd_milli, rhr: s.resting_heart_rate };
+    }),
+    sleeps: rec[1].map(function (r) {
+      const s = r.score || {};
+      const g = s.stage_summary || {};
+      return {
+        id: r.id, start: r.start, end: r.end, tz: r.timezone_offset, nap: !!r.nap, state: r.score_state, perf: s.sleep_performance_percentage,
+        asleep: (g.total_light_sleep_time_milli || 0) + (g.total_slow_wave_sleep_time_milli || 0) + (g.total_rem_sleep_time_milli || 0),
+      };
+    }),
+    cycle: rec[2][0] ? { start: rec[2][0].start, end: rec[2][0].end || '', state: rec[2][0].score_state, strain: (rec[2][0].score || {}).strain } : null,
+    workouts: rec[3].map(function (r) {
+      const s = r.score || {};
+      return { id: r.id, start: r.start, end: r.end, tz: r.timezone_offset, sport: r.sport_name, state: r.score_state, strain: s.strain, hr: s.average_heart_rate, meter: s.distance_meter };
+    }),
+  };
+}
+
+function whoopDisconnect_() {
+  let revoked = true;
+  try {
+    const access = whoopAccess_();
+    if (access) {
+      const res = UrlFetchApp.fetch(WHOOP_API + 'user/access', { method: 'delete', headers: { Authorization: 'Bearer ' + access }, muteHttpExceptions: true });
+      revoked = res.getResponseCode() < 300;
+    }
+  } catch (err) { revoked = false; } // der Schlüssel hier wird trotzdem gelöscht
+  PropertiesService.getScriptProperties().deleteProperty('WHOOP_TOKENS');
+  return { ok: true, revoked: revoked };
 }

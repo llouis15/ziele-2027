@@ -190,3 +190,20 @@ export function demoBrief() {
     ],
   };
 }
+
+// Erfundene WHOOP-Werte, im Format der Brücke
+export function demoWhoop() {
+  const w = (id, start, min, sport, strain, hr, meter) => ({
+    id, start: `${start}:00+02:00`, end: new Date(Date.parse(`${start}:00+02:00`) + min * 60_000).toISOString(), tz: '+02:00', sport, state: 'SCORED', strain, hr, meter,
+  });
+  return {
+    recoveries: [{ sleepId: 'schlaf-1', state: 'SCORED', score: 72, hrv: 58, rhr: 54 }],
+    sleeps: [{ id: 'schlaf-1', start: '2027-06-15T22:48:00+02:00', end: '2027-06-16T06:41:00+02:00', tz: '+02:00', nap: false, state: 'SCORED', perf: 86, asleep: 26_580_000 }],
+    cycle: { start: '2027-06-15T22:48:00+02:00', end: '', state: 'SCORED', strain: 6.4 },
+    workouts: [
+      w('demo-lauf-1', '2027-06-16T07:05', 34, 'running', 9.8, 148, 5640), w('demo-2', '2027-06-14T18:30', 62, 'strength_trainer', 8.1, 112),
+      w('demo-3', '2027-06-11T19:00', 55, 'yoga', 4.2, 92), w('demo-4', '2027-06-09T18:30', 48, 'swimming', 11.3, 139, 1800),
+      w('demo-5', '2027-06-07T18:15', 66, 'strength_trainer', 8.7, 115),
+    ],
+  };
+}

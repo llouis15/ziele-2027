@@ -427,5 +427,11 @@ ok(S.heatLevel(0) === 0 && S.heatLevel(1) === 1 && S.heatLevel(3) === 3 && S.hea
   console.log('   Demo:', M.goals(demo).map((g) => `${g.title.slice(0, 28)}… ${S.goalProgress(demo, g, DEMO_TODAY).text}`).join('\n         '));
 }
 
+// ---- WHOOP ----
+{
+  const { runWhoopTests } = await import('./whoop.mjs');
+  await runWhoopTests(ok);
+}
+
 console.log(fails ? `\n${fails} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden');
 process.exit(fails ? 1 : 0);

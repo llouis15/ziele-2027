@@ -1,6 +1,7 @@
 // Darstellung: erzeugt HTML für Kopf, Reiter und Dialoge. Alle Nutzertexte laufen durch esc().
 
 import { briefBody, briefView } from './brief.js';
+import { runSuggestions, sportName, todayView } from './whoop.js';
 import * as D from './dates.js';
 import * as M from './model.js';
 import * as S from './stats.js';
@@ -13,20 +14,27 @@ const pct = (p) => `${Math.round(p)} %`;
 const bar = (p) => `<div class="balken" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, p || 0))}%"></i></div>`;
 
 // ---------- Kopf ----------
-// Ring der Übersicht: Anteil 0–1, Farbe aus styles.css, Zahl zählt beim Öffnen hoch (data-zahl, app.js)
-function ring(frac, color, n, rest, name) {
+// Großer Ring (WHOOP): Anteil 0–1, Farbe als Variablenname aus styles.css. count: Zahl zählt beim Öffnen hoch (app.js)
+function ring({ frac, color, text, count = null, rest = '', name, sub = '' }) {
   const f = Math.max(0, Math.min(1, frac || 0));
-  const size = `${n}${rest}`.length > 5 ? 13 : 17;
-  return `<div><svg class="ring" width="80" height="80" viewBox="0 0 80 80" role="img" aria-label="${name}: ${n}${rest}">
+  return `<div><svg class="ring" width="80" height="80" viewBox="0 0 80 80" role="img" aria-label="${esc(name)}: ${esc(text)}">
     <circle class="bahn" cx="40" cy="40" r="33" fill="none" stroke-width="8"/>
-    ${f > 0 ? `<circle class="wert" cx="40" cy="40" r="33" fill="none" stroke="var(--ring-${color})" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="${(f * 100).toFixed(1)} 100" transform="rotate(-90 40 40)"/>` : ''}
-    <text x="40" y="40" dy=".35em" text-anchor="middle" font-size="${size}" font-weight="700" data-zahl="${n}" data-rest="${rest}">${n}${rest}</text>
-  </svg><div class="ring-name" aria-hidden="true">${name}</div></div>`;
+    ${f > 0 ? `<circle class="wert" cx="40" cy="40" r="33" fill="none" stroke="var(--${color})" stroke-width="8" stroke-linecap="round" pathLength="100" stroke-dasharray="${(f * 100).toFixed(1)} 100" transform="rotate(-90 40 40)"/>` : ''}
+    <text x="40" y="40" dy=".35em" text-anchor="middle" font-size="${text.length > 5 ? 13 : 17}" font-weight="700"${count == null ? '' : ` data-zahl="${count}" data-rest="${esc(rest)}"`}>${esc(text)}</text>
+  </svg><div class="ring-name"><span aria-hidden="true">${esc(name)}</span>${sub ? `<small>${esc(sub)}</small>` : ''}</div></div>`;
+}
+// Kleiner Ring mit Wert daneben (Übersicht ganz oben)
+function mini(frac, color, n, rest, name, label, icon = '') {
+  const f = Math.max(0, Math.min(1, frac || 0));
+  return `<div class="mini" role="img" aria-label="${esc(label)}"><svg class="ring" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+    <circle class="bahn" cx="17" cy="17" r="13.5" fill="none" stroke-width="5"/>
+    ${f > 0 ? `<circle class="wert" cx="17" cy="17" r="13.5" fill="none" stroke="var(--ring-${color})" stroke-width="5" stroke-linecap="round" pathLength="100" stroke-dasharray="${(f * 100).toFixed(1)} 100" transform="rotate(-90 17 17)"/>` : ''}
+  </svg><div aria-hidden="true"><div class="mini-wert">${icon}<span data-zahl="${n}" data-rest="${rest}">${n}${rest}</span></div><div class="mini-name">${esc(name)}</div></div></div>`;
 }
 
 // Jahresstand: vor dem Start Countdown (Antippen öffnet den Probelauf), danach Anteil des Jahres
 function yearInfo(t) {
-  if (t >= D.START) return `<span><b>${Math.floor(Math.min(1, D.daysElapsed(t) / 365) * 100)} %</b> vom Jahr</span>`;
+  if (t >= D.START) return `${Math.floor(Math.min(1, D.daysElapsed(t) / 365) * 100)} % vom Jahr`;
   const n = D.daysUntilStart(t);
   const text = D.probeActive() ? `Probelauf, noch ${n} ${n === 1 ? 'Tag' : 'Tage'}` : `Start in ${n} ${n === 1 ? 'Tag' : 'Tagen'}`;
   return `<button type="button" class="jahr-knopf" data-a="probe-info">${text}</button>`;
@@ -46,22 +54,18 @@ export function header(ctx) {
   const pill = `<div class="kopf-knoepfe"><button type="button" class="pill ${sync.kind}" data-a="sync-now" aria-label="Sync-Status: ${esc(sync.text)}. Antippen synchronisiert jetzt">${esc(sync.text)}</button>
     <button type="button" class="zahnrad" data-a="settings" aria-label="Einstellungen${due ? ' – Backup fällig' : ''}">${GEAR}${due ? '<span class="zahnrad-punkt" aria-hidden="true"></span>' : ''}</button></div>`;
   if (tab !== 'dashboard') {
-    const titles = { fokus: 'Bereiche', bingo: 'Ziele-Bingo', roadmap: 'Roadmap' };
+    const titles = { fokus: 'Bereiche', sport: 'Sport', bingo: 'Ziele-Bingo', roadmap: 'Roadmap' };
     return `<div class="kopf-innen"><div class="kopf-zeile"><div><div class="kopf-titel">${titles[tab]}</div><div class="wort">2027 · DISZIPLIN</div></div>${pill}</div></div>`;
   }
   const ar = S.activeRatio(state, t);
   const st = S.streak(state, t);
   const b = S.bingoStatus(state);
   return `<div class="kopf-innen">
-    <div class="kopf-zeile"><div><div class="jahr">2027</div><div class="wort">DISZIPLIN</div></div>${pill}</div>
+    <div class="kopf-zeile"><div><div class="jahr">2027</div><div class="wort">DISZIPLIN</div><div class="jahr-info">${yearInfo(t)}</div></div>${pill}</div>
     <section class="uebersicht" aria-label="Übersicht">
-      <div class="ringe">
-        ${ring(S.overallProgress(state, t) / 100, 1, Math.round(S.overallProgress(state, t)), ' %', 'Fortschritt')}
-        ${ring(ar.total ? ar.active / ar.total : 0, 2, ar.active, `/${ar.total}`, 'aktive Tage')}
-        ${ring(b.marked / 24, 3, b.marked, '/24', 'Bingo')}
-      </div>
-      <div class="ueb-fuss"><span title="Serie mit Joker: ein verpasster Tag pro Woche unterbricht sie nicht">Serie <b>${st.current}</b> · max ${st.longest}</span>
-        <span><b>${S.stepsDoneCount(state)}</b> Teilschritte</span>${yearInfo(t)}</div>
+      ${mini(S.overallProgress(state, t) / 100, 1, Math.round(S.overallProgress(state, t)), ' %', 'Fortschritt', `Fortschritt: ${pct(S.overallProgress(state, t))}`)}
+      ${mini(ar.total ? ar.active / ar.total : 0, 2, st.current, '', `${ar.active}/${ar.total} Tage`, `Serie: ${st.current} Tage, aktiv an ${ar.active} von ${ar.total} Tagen`, '<span class="flamme">🔥</span>')}
+      ${mini(b.marked / 24, 3, b.marked, '/24', 'Bingo', `Bingo: ${b.marked} von 24 Feldern`)}
     </section>
   </div>`;
 }
@@ -226,7 +230,7 @@ function areasSection(ctx) {
   const { state, t } = ctx;
   const cache = {};
   const open = new Set(ctx.openGoals || []);
-  let h = `<div class="abschnitt"><h2>Bereiche</h2><button type="button" class="link" data-a="area-add">+ Bereich</button></div>`;
+  let h = `<div class="abschnitt"><h2>Bereiche <small class="leise">· ${S.stepsDoneCount(state)} ${S.stepsDoneCount(state) === 1 ? 'Teilschritt' : 'Teilschritte'} erledigt</small></h2><button type="button" class="link" data-a="area-add">+ Bereich</button></div>`;
   for (const a of M.areas(state)) {
     const ap = S.areaProgress(state, a.id, t, cache);
     const gs = M.goalsOfArea(state, a.id);
@@ -281,20 +285,21 @@ function heatmap(ctx) {
     months += `<div class="monat${probeMonth ? ' probe' : ''}"><div class="monat-name">${MONTH_SHORT[mi]}${probeMonth ? ` ${m.slice(2, 4)} · Probe` : ''}</div><div class="monat-grid">${cells}</div></div>`;
   });
   const act = S.activeDays(state);
-  return `<div class="abschnitt"><h2>2027 im Kalender</h2></div>
+  const st = S.streak(state, t);
+  return `<div class="abschnitt"><h2>2027 im Kalender</h2><span class="leise klein" title="Serie mit Joker: ein verpasster Tag pro Woche unterbricht sie nicht">Serie ${st.current} · längste ${st.longest}</span></div>
     <div class="karte"><div class="heatmap" role="group" aria-label="${act.size} aktive Tage von ${D.yearDays().length}">${months}</div>
     <div class="legende-heat"><span>weniger</span>${[0, 1, 2, 3, 4, 5].map((l) => `<span class="hm s${l}" aria-hidden="true"></span>`).join('')}<span>mehr</span></div>
     <p class="leise klein" style="margin-top:6px">Je mehr du an einem Tag erledigst, desto kräftiger das Feld. Tipp auf einen Tag für Details.</p></div>`;
 }
 
-export function amountDialog(ctx, goalId, day) {
+export function amountDialog(ctx, goalId, day, run = '') {
   const g = M.getGoal(ctx.state, goalId);
   if (!g) return dlgFrame('Eintragen', '<p>Dieses Ziel gibt es nicht mehr.</p>');
   const today = M.amountOnDay(ctx.state, g.id, day);
   const p = S.goalProgress(ctx.state, g, ctx.t);
   return dlgFrame(`${g.habitLabel || 'Menge'} eintragen`, `
     <p class="leise" style="margin-bottom:10px">${esc(D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' }))}${today ? ` · bisher ${esc(S.fmtAmount(today))} ${esc(g.unit || '')}` : ''}</p>
-    <form class="formular" data-form="amount-quick" data-goal="${esc(g.id)}" data-day="${day}">
+    <form class="formular" data-form="amount-quick" data-goal="${esc(g.id)}" data-day="${day}" data-run="${esc(run)}">
       <label class="feld">Wie viel${g.unit ? ` (${esc(g.unit)})` : ''}?<input name="amount" required inputmode="decimal" autocomplete="off" placeholder="z. B. 5,5"></label>
       <button type="submit" class="knopf haupt">Eintragen</button>
     </form>
@@ -397,6 +402,7 @@ export function dashboard(ctx) {
         ? `<button type="button" class="datum-knopf" data-a="brief" aria-haspopup="dialog" aria-label="${esc(dayLabel)} – Morning Brief öffnen">· ${esc(dayLabel)} <span class="brief-punkt" aria-hidden="true">☀</span></button>`
         : `<span class="leise" style="font-weight:400">· ${esc(dayLabel)}</span>`}</h2>
         <button type="button" class="icon-knopf gestern-knopf" data-a="toggle-yesterday" aria-label="${showYesterday ? 'Zurück zu heute' : 'Gestern nachtragen'}" title="${showYesterday ? 'Zurück zu heute' : 'Gestern nachtragen'}">${showYesterday ? '↷' : '↶'}</button></div>
+      ${showYesterday ? '' : whoopRings(ctx)}
       ${before ? '<p class="leise klein" style="margin-top:4px">Gewohnheiten zählen ab 1. Januar. Teilschritte, die du schon vorher erledigst, zählen als Vorbereitung mit. <button type="button" class="link" data-a="probe-info">Schon im Dezember ausprobieren?</button></p>' : ''}
       <div class="kacheln">${tiles(ctx, day)}</div>
       ${showYesterday ? '' : nextStepCard(ctx)}
@@ -405,6 +411,114 @@ export function dashboard(ctx) {
     </section>
     ${heatmap(ctx)}`;
 }
+
+// ---------- WHOOP und Sport ----------
+const dec = (n) => n.toFixed(1).replace('.', ',');
+const hours = (ms) => { const m = Math.round(ms / 60_000); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} h`; };
+const WAIT = 'wird berechnet';
+
+function whoopStatus(w, v) {
+  if (w.error) return `<p class="hinweis-fehler klein">${esc(w.error)}</p>`;
+  if (w.connected === false) return `<p class="hinweis-fehler klein">WHOOP ist nicht mehr verbunden. <button type="button" class="link klein" data-a="whoop-connect">Neu verbinden</button></p>`;
+  if (w.data && v.status === 'fehlt' && v.recovery == null && v.sleep == null) return '<p class="leise klein whoop-text">Für heute hat WHOOP keinen Schlaf erfasst.</p>';
+  return '';
+}
+
+function threeRings(w) {
+  const v = todayView(w.data, w.t, w.hour);
+  const open = !w.data ? (w.loading ? 'lädt …' : '') : v.status === 'wartet' ? WAIT : '';
+  const zone = v.recovery == null || v.recovery >= 67 ? 'ring-1' : v.recovery >= 34 ? 'ring-gelb' : 'ring-rot';
+  const val = (n, rest) => (n == null ? { text: '–', frac: 0 } : { text: `${Math.round(n)}${rest}`, count: Math.round(n), rest, frac: n / 100 });
+  return { v, html: `<div class="ringe">
+      ${ring({ ...val(v.recovery, ' %'), color: zone, name: 'Erholung', sub: v.recovery == null ? open : '' })}
+      ${ring({ ...val(v.sleep, ' %'), color: 'ring-2', name: 'Schlaf', sub: v.asleep != null ? hours(v.asleep) : v.sleep == null ? open : '' })}
+      ${ring({ text: v.strain == null ? '–' : dec(v.strain), frac: v.strain == null ? 0 : v.strain / 21, color: 'ring-3', name: 'Belastung', sub: v.strain == null ? '' : 'von 21' })}
+    </div>` };
+}
+
+// Karte unter „Heute“; ein Tipp öffnet den Reiter Sport
+function whoopRings(ctx) {
+  const w = ctx.whoop;
+  if (!w.on) return '';
+  const { v, html } = threeRings(w);
+  const runs = openRuns(ctx).length;
+  const say = [['Erholung', v.recovery, ' %'], ['Schlaf', v.sleep, ' %'], ['Belastung', v.strain, '']].map(([n, x, u]) => `${n} ${x == null ? 'noch offen' : `${u ? Math.round(x) : dec(x)}${u}`}`).join(', ');
+  const status = whoopStatus(w, v);
+  return `<div class="karte whoop-karte"><button type="button" class="whoop-knopf" data-tab="sport" aria-label="WHOOP: ${esc(say)}. Reiter Sport öffnen">${html}</button>${status}
+    ${runs ? `<button type="button" class="link klein whoop-text" data-tab="sport">${runs === 1 ? '1 Lauf' : `${runs} Läufe`} zum Übernehmen ›</button>` : ''}</div>`;
+}
+
+function openRuns(ctx) {
+  const g = M.runGoal(ctx.state);
+  if (!g || !ctx.whoop.on || !ctx.whoop.data) return [];
+  const from = D.addDays(ctx.t, -7);
+  return runSuggestions(ctx.whoop.data, M.amountEntries(ctx.state, g.id), { from: from < D.yearStart() ? D.yearStart() : from, to: ctx.t, hidden: ctx.whoop.hidden });
+}
+
+function whoopCard(ctx) {
+  const w = ctx.whoop;
+  if (w.testMode && !ctx.demo) return '<section class="karte"><h3>WHOOP</h3><p class="leise" style="margin-top:6px">Im Testmodus ist WHOOP aus.</p></section>';
+  if (!w.on && w.connecting && w.bridge) {
+    return `<section class="karte"><h3>WHOOP</h3>
+      <p class="leise" style="margin:6px 0 10px">Warte auf deine Zustimmung bei WHOOP. Danach erscheinen die Werte hier von selbst.</p>
+      ${w.error ? `<p class="hinweis-fehler klein" style="margin-bottom:10px">${esc(w.error)}</p>` : ''}
+      <div class="knopfreihe"><button type="button" class="knopf haupt" data-a="whoop-refresh">${w.loading ? 'prüft …' : 'Jetzt prüfen'}</button><button type="button" class="knopf" data-a="whoop-connect">WHOOP noch einmal öffnen</button></div></section>`;
+  }
+  if (!w.on) {
+    return `<section class="karte"><h3>WHOOP</h3>
+      <p class="leise" style="margin:6px 0 10px">Zeigt Erholung, Schlaf, Belastung und deine letzten Trainings. ${w.bridge ? '' : 'Dafür braucht es zuerst die Brücke (Einstellungen → Notion-Aufgaben).'}</p>
+      ${w.error ? `<p class="hinweis-fehler klein" style="margin-bottom:10px">${esc(w.error)}</p>` : ''}
+      ${w.bridge ? '<button type="button" class="knopf haupt" data-a="whoop-connect">Mit WHOOP verbinden</button>' : '<button type="button" class="knopf" data-a="settings">Einstellungen öffnen</button>'}</section>`;
+  }
+  const { v, html } = threeRings(w);
+  const when = w.dataAt ? new Date(w.dataAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '';
+  const cell = (val, name) => `<div><b>${val}</b><span>${name}</span></div>`;
+  return `<section class="karte whoop-karte" aria-label="WHOOP heute"><div class="abschnitt" style="margin:0 0 8px"><h3>Heute mit WHOOP</h3><button type="button" class="link klein" data-a="whoop-refresh" aria-label="WHOOP neu laden${when ? `, Stand ${esc(when)}` : ''}">${w.loading ? 'lädt …' : `↻ ${esc(when)}`}</button></div>
+    ${html}${whoopStatus(w, v)}
+    ${v.hrv != null || v.rhr != null ? `<div class="werte">${cell(v.hrv == null ? '–' : `${Math.round(v.hrv)} ms`, 'HRV')}${cell(v.rhr == null ? '–' : `${Math.round(v.rhr)}`, 'Ruhepuls')}</div>` : ''}</section>`;
+}
+
+function runCard(ctx) {
+  const { state, t } = ctx;
+  const g = M.runGoal(state);
+  if (!g) return '';
+  const p = S.goalProgress(state, g, t);
+  const entries = M.amountEntries(state, g.id);
+  const runs = openRuns(ctx);
+  const day = (d) => D.fmtDay(d, { weekday: 'short', day: 'numeric', month: 'numeric' });
+  const sug = runs.map((w) => `<li><span class="schritt-text">${esc(day(w.day))} · ${w.km == null ? 'ohne Strecke' : `${esc(S.fmtAmount(w.km))} km`}<small>${w.min} min${w.hr == null ? '' : ` · Ø Puls ${Math.round(w.hr)}`}</small></span>
+      <button type="button" class="knopf klein haupt" data-a="run-take" data-id="${esc(w.id)}">${w.km == null ? 'km eintragen' : 'Übernehmen'}</button>
+      <button type="button" class="icon-knopf" data-a="run-hide" data-id="${esc(w.id)}" aria-label="Lauf vom ${esc(day(w.day))} nicht übernehmen">✕</button></li>`).join('');
+  // Kilometer der letzten 8 Wochen
+  const monday = D.addDays(t, 1 - D.weekday(t));
+  const weeks = Array.from({ length: 8 }, (_, i) => D.addDays(monday, (i - 7) * 7)).map((from) => {
+    const to = D.addDays(from, 6);
+    return { from, km: entries.filter((e) => e.day >= from && e.day <= to && D.inYear(e.day)).reduce((sum, e) => sum + e.amount, 0) };
+  });
+  const max = Math.max(...weeks.map((w) => w.km), 1);
+  const bars = weeks.map((w, i) => `<div class="woche${i === 7 ? ' jetzt' : ''}" role="img" aria-label="Woche ab ${esc(D.fmtDay(w.from, { day: 'numeric', month: 'long' }))}: ${esc(S.fmtAmount(Math.round(w.km * 10) / 10))} km">
+      <span class="w-km">${w.km ? esc(S.fmtAmount(Math.round(w.km * 10) / 10)) : ''}</span><span class="w-bahn"><i style="height:${w.km ? Math.max(4, (w.km / max) * 100) : 0}%"></i></span>
+      <span class="w-tag">${i === 7 ? 'diese' : esc(D.fmtDay(w.from, { day: 'numeric', month: 'numeric' }))}</span></div>`).join('');
+  const total = entries.filter((e) => D.inYear(e.day)).reduce((sum, e) => sum + e.amount, 0);
+  const left = (g.target || 0) - total;
+  const weeksLeft = Math.max(1, (D.diffDays(t < D.START ? D.START : t, D.yearEnd()) + 1) / 7);
+  const need = left > 0 ? `Noch ${esc(S.fmtAmount(Math.round(left * 10) / 10))} km, das sind rund ${dec(left / weeksLeft)} km pro Woche.` : 'Jahresziel erreicht.';
+  return `<section class="karte" aria-label="Laufen"><div class="bereich-kopf"><h3>${esc(g.habitLabel || 'Laufen')}</h3><button type="button" class="link klein" data-a="amount-add" data-id="${esc(g.id)}" data-day="${t}">+ km eintragen</button></div>
+    ${sug ? `<p class="gruppe-titel" style="margin-top:0">Aus WHOOP, noch nicht eingetragen</p><ul class="schritt-liste laeufe">${sug}</ul>` : ''}
+    <div class="wochen">${bars}</div>
+    <div class="ziel-oben" style="margin:12px 0 6px"><span class="ziel-info" style="margin:0">${esc(p.text)}</span><span class="ziel-pct">${p.pct == null ? '' : pct(p.pct)}</span></div>${p.pct == null ? '' : bar(p.pct)}
+    ${g.target ? `<p class="leise klein" style="margin-top:8px">${need}</p>` : ''}</section>`;
+}
+
+function workoutsCard(ctx) {
+  const w = ctx.whoop;
+  if (!w.on || !w.data) return '';
+  const list = w.data.workouts.slice(0, 8).map((x) => `<li><span class="schritt-text">${esc(sportName(x.sport))}<small>${esc(D.fmtDay(x.day, { weekday: 'short', day: 'numeric', month: 'numeric' }))} · ${x.min} min${x.km == null ? '' : ` · ${esc(S.fmtAmount(x.km))} km`}${x.hr == null ? '' : ` · Ø Puls ${Math.round(x.hr)}`}</small></span>
+      <span class="belastung"><b>${x.strain == null ? '–' : dec(x.strain)}</b><small>Belastung</small></span></li>`).join('');
+  return `<section class="karte" aria-label="Letzte Trainings"><h3 style="margin-bottom:4px">Letzte Trainings</h3>${list ? `<ul class="schritt-liste">${list}</ul>` : '<p class="leise">In den letzten 30 Tagen nichts erfasst.</p>'}</section>`;
+}
+
+export function sport(ctx) { return whoopCard(ctx) + runCard(ctx) + workoutsCard(ctx); }
 
 // ---------- Bereiche (Reiter-ID bleibt 'fokus') ----------
 export function fokus(ctx) {
@@ -752,6 +866,17 @@ function designCard() {
         `<button type="button" class="${now === id ? 'an' : ''}" data-a="design" data-design="${id}" aria-pressed="${now === id}">${name}</button>`).join('')}</div></section>`;
 }
 
+function whoopSettings(ctx, set) {
+  const w = ctx.whoop;
+  if (!set.notionUrl) return '';
+  return `<section class="karte"><h3>WHOOP</h3>
+      <p class="leise" style="margin:6px 0 10px">${w.on ? 'Verbunden. Die Werte werden beim Öffnen frisch geholt und nicht gespeichert.' : 'Läuft über dieselbe Brücke wie Notion. Diese Adresse trägst du bei WHOOP als „Redirect URL“ ein:'}</p>
+      ${w.on ? '' : `<label class="feld" style="margin-bottom:10px">Redirect URL<input class="eingabe" readonly value="${esc(set.notionUrl)}"></label>`}
+      ${w.error ? `<p class="hinweis-fehler klein" style="margin-bottom:10px">${esc(w.error)}</p>` : ''}
+      <div class="knopfreihe">${w.on ? '<button type="button" class="knopf klein" data-a="whoop-connect">Neu verbinden</button><button type="button" class="knopf gefahr klein" data-a="whoop-disconnect">Trennen</button>'
+        : '<button type="button" class="knopf" data-a="whoop-copy">Adresse kopieren</button><button type="button" class="knopf haupt" data-a="whoop-connect">Mit WHOOP verbinden</button>'}</div></section>`;
+}
+
 export function settingsDialog(ctx) {
   const { sync, account, conflicts, testMode, diag } = ctx;
   const set = M.settings(ctx.state);
@@ -781,6 +906,7 @@ export function settingsDialog(ctx) {
       ${ctx.notion && ctx.notion.error ? `<p class="hinweis-fehler klein" style="margin-top:6px">${esc(ctx.notion.error)}</p>` : ''}
       ${testMode ? '<p class="leise klein" style="margin-top:6px">Im Testmodus ist Notion aus.</p>' : ''}
     </section>
+    ${testMode ? '' : whoopSettings(ctx, set)}
     <section class="karte"><h3>Backup</h3>
       ${backupDue(ctx) ? '<p class="hinweis-fehler klein" style="margin:6px 0">Dein letztes Backup ist über 30 Tage her. Sicher deine Daten als Datei, z. B. in iCloud oder OneDrive.</p>' : ''}
       <p class="leise" style="margin:6px 0 10px">Letztes Backup: ${set.lastExportAt ? esc(new Date(set.lastExportAt).toLocaleDateString('de-DE')) : 'noch keins'}. Beim Import wählst du: zusammenführen (Neueres gewinnt) oder Backup wiederherstellen (Stand aus der Datei gewinnt).</p>

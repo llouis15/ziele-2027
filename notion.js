@@ -11,18 +11,18 @@ export function cached() {
 }
 function save(c) { saveJSON('notion', c); }
 
-async function call(url, payload) {
-  if (!URL_RE.test(url)) throw new Error('Die Adresse der Notion-Brücke stimmt nicht (sie muss auf /exec enden).');
+export async function call(url, payload) {
+  if (!URL_RE.test(url)) throw new Error('Die Adresse der Brücke stimmt nicht (sie muss auf /exec enden).');
   let res;
   try {
     // text/plain → einfache Anfrage ohne Vorab-Prüfung, die Apps Script nicht beantworten würde
     res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload), redirect: 'follow' });
   } catch (e) {
-    throw new Error('Notion-Brücke nicht erreichbar. Bist du online?');
+    throw new Error('Brücke nicht erreichbar. Bist du online?');
   }
   let data;
-  try { data = await res.json(); } catch (e) { throw new Error('Die Notion-Brücke hat unerwartet geantwortet. Ist sie für „Jeder“ freigegeben?'); }
-  if (!data.ok) throw new Error(data.error || 'Fehler in der Notion-Brücke');
+  try { data = await res.json(); } catch (e) { throw new Error('Die Brücke hat unerwartet geantwortet. Ist sie für „Jeder“ freigegeben?'); }
+  if (!data.ok) throw new Error(data.error || 'Fehler in der Brücke');
   return data;
 }
 

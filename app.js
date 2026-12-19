@@ -1,7 +1,7 @@
 // Ziele 2027 – Steuerung: Zustand, Ereignisse, Dialoge, Sync.
 
 import { loadJSON, saveJSON, emptyState, merge, isTestMode, isDemo, upsert, SCHEMA, validateState, restamp } from './store.js';
-import { buildDemo, demoBrief } from './demo.js';
+import { buildDemo, demoBrief, demoWhoop } from './demo.js';
 import * as D from './dates.js';
 import * as M from './model.js';
 import * as S from './stats.js';
@@ -13,6 +13,7 @@ import {
 } from './auth.js';
 import { syncWithDrive, fetchUserEmail, AuthError, NewerSchemaError } from './sync.js';
 import * as N from './notion.js';
+import * as W from './whoop.js';
 
 D.initClock();
 const testMode = isTestMode();
@@ -76,6 +77,46 @@ async function refreshNotion({ quiet = true } = {}) {
   }
 }
 
+// ---------- WHOOP ----------
+// whoopOn (synchronisiert): verbunden. whoopWarten (nur dieses Gerät): Zeitpunkt, zu dem die Anmeldung gestartet wurde.
+const whoopConnecting = () => Date.now() - Number(loadJSON('whoopWarten', 0) || 0) < 15 * 60_000;
+let whoopLoading = false;
+const appHour = () => new Date(D.nowMs()).getHours();
+function whoopOn() { return demo || (notionEnabled() && M.settings(state).whoopOn === true); }
+function whoopCtx() {
+  const m = demo ? { data: W.clean(demoWhoop()), dataAt: D.nowMs(), error: '', connected: true } : W.cached();
+  return { ...m, on: whoopOn(), bridge: notionEnabled(), connecting: !demo && whoopConnecting(), testMode, loading: whoopLoading, t: D.today(), hour: appHour(), hidden: loadJSON('whoopWeg', []) };
+}
+async function refreshWhoop({ quiet = true } = {}) {
+  if (demo) { if (!quiet) toast('In der Demo sind das Beispielwerte'); return; }
+  if (!notionEnabled() || whoopLoading || !(whoopOn() || whoopConnecting())) return;
+  const token = getToken();
+  if (!token) { if (!quiet) toast('Für WHOOP bitte zuerst mit Google verbinden'); return; }
+  const had = !!W.cached().data;
+  whoopLoading = true;
+  safeRender();
+  try {
+    const r = await W.refresh(notionUrl(), token);
+    if (r && r.connected && whoopConnecting()) {
+      saveJSON('whoopWarten', 0);
+      M.setSettings(state, { whoopOn: true });
+      persist();
+      scheduleSync();
+      toast('WHOOP ist verbunden');
+    } else if (r && !r.connected && !quiet && whoopConnecting()) toast('Noch nicht verbunden. Bitte erst bei WHOOP zustimmen');
+  } catch (e) {
+    if (!quiet) toast(e.message);
+  } finally {
+    whoopLoading = false;
+    safeRender();
+    if (!had && W.cached().data) pop('.whoop-karte', 'neu');
+    renderSettingsSafely();
+  }
+}
+function whoopIfDue() {
+  if (document.visibilityState === 'visible' && W.due(D.today(), appHour(), whoopConnecting())) refreshWhoop();
+}
+
 const notionBusy = new Set(); // gegen Doppeltipps
 async function notionDone(id) {
   if (notionBusy.has(id)) return;
@@ -128,7 +169,7 @@ function ctx() {
   return {
     state, t: D.today(), tab, sync, testMode, demo, conflicts, hasData: hasData(), openGoals, timerOpen, stepOpen,
     showYesterday, badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
-    account: account(), diag: diagnose(), notion: notionCtx(), brief: demo ? demoBrief() : notionEnabled() ? N.cached().brief : null,
+    account: account(), diag: diagnose(), notion: notionCtx(), whoop: whoopCtx(), brief: demo ? demoBrief() : notionEnabled() ? N.cached().brief : null,
   };
 }
 
@@ -180,7 +221,7 @@ function render() {
   }
   const c = ctx();
   $('kopf').innerHTML = V.header(c);
-  const views = { dashboard: V.dashboard, fokus: V.fokus, bingo: V.bingo, roadmap: V.roadmap };
+  const views = { dashboard: V.dashboard, fokus: V.fokus, sport: V.sport, bingo: V.bingo, roadmap: V.roadmap };
   $('inhalt').innerHTML = (views[tab] || V.dashboard)(c);
   document.querySelectorAll('.reiter button').forEach((b) => {
     const on = b.dataset.tab === tab;
@@ -204,7 +245,7 @@ function renderDialog() {
   } else if (kind === 'review') html = V.reviewDialog(c, arg);
   else if (kind === 'settings') html = V.settingsDialog(c);
   else if (kind === 'day') html = V.dayDialog(c, arg);
-  else if (kind === 'amount') html = V.amountDialog(c, arg.id, arg.day);
+  else if (kind === 'amount') html = V.amountDialog(c, arg.id, arg.day, arg.run);
   else if (kind === 'probe') html = V.probeDialog(c);
   else if (kind === 'brief') html = V.briefDialog(c);
   else if (kind === 'html') html = arg;
@@ -322,6 +363,7 @@ async function runSync({ allowRedirect = false } = {}) {
       conflicts = conflicts.concat(res.conflicts.map((c) => ({ ...c, label: conflictLabel(c), at: Date.now() }))).slice(-30);
       saveJSON('conflicts2', conflicts);
     }
+    if (!whoopOn() && !whoopConnecting() && W.cached().at) W.clear(); // auf einem anderen Gerät getrennt
     saveJSON('state', state);
     const changedMeanwhile = changeSeq !== seqAtStart;
     saveJSON('dirty', changedMeanwhile);
@@ -345,6 +387,7 @@ async function runSync({ allowRedirect = false } = {}) {
   } finally {
     syncing = false;
     renderSettingsSafely();
+    whoopIfDue(); // auch wenn Drive gerade hakt
     if (syncAgain) scheduleSync(500);
   }
 }
@@ -395,7 +438,7 @@ const actions = {
   'settings': () => { openDialog('settings'); runSync({ allowRedirect: false }); },
   'dlg-close': () => closeDialog(),
   'login': () => { try { startSignIn({ silent: false }); } catch (e) { toast(e.message); } },
-  'logout': () => { signOut(); N.clear(); applyNotionDays(); setSync('Nicht verbunden', 'warn'); render(); renderDialog(); },
+  'logout': () => { signOut(); N.clear(); W.clear(); applyNotionDays(); setSync('Nicht verbunden', 'warn'); render(); renderDialog(); },
   'sync-now': () => runSync(),
   'export': () => exportData(),
   'import': () => { $('importFile').value = ''; $('importFile').click(); },
@@ -466,6 +509,46 @@ const actions = {
   },
   'rec-del': (el) => commit(() => M.deleteRecurring(state, el.dataset.id)),
   'notion-done': (el) => notionDone(el.dataset.id),
+  'whoop-refresh': () => refreshWhoop({ quiet: false }),
+  'whoop-connect': async () => {
+    const token = getToken();
+    if (!notionEnabled()) { toast('Zuerst die Brücke in den Einstellungen eintragen'); return; }
+    if (!token) { toast('Bitte zuerst mit Google verbinden'); return; }
+    toast('WHOOP wird geöffnet …');
+    try {
+      const url = await W.connectUrl(notionUrl(), token);
+      W.clear();
+      saveJSON('whoopWarten', Date.now());
+      location.href = url;
+    } catch (e) { toast(e.message); }
+  },
+  'whoop-disconnect': async () => {
+    const token = getToken();
+    if (!token) { toast('Bitte zuerst mit Google verbinden'); return; }
+    try {
+      const revoked = await W.disconnect(notionUrl(), token);
+      saveJSON('whoopWarten', 0);
+      commit(() => M.setSettings(state, { whoopOn: false }));
+      toast(revoked ? 'WHOOP getrennt' : 'Getrennt. Entzieh den Zugriff zur Sicherheit auch in der WHOOP-App');
+    } catch (e) { toast(e.message); }
+  },
+  'whoop-copy': async () => {
+    try { await navigator.clipboard.writeText(notionUrl()); toast('Adresse kopiert'); } catch (e) { toast('Kopieren nicht möglich. Bitte das Feld markieren und kopieren'); }
+  },
+  'run-take': (el) => {
+    const g = M.runGoal(state);
+    const w = g && whoopCtx().data && whoopCtx().data.workouts.find((x) => x.id === el.dataset.id);
+    if (!w) return;
+    if (M.amountEntries(state, g.id).some((e) => e.run === w.id)) return; // Doppeltipp
+    if (w.km == null) {
+      openDialog('amount', { id: g.id, day: w.day, run: w.id });
+      setTimeout(() => { const i = document.querySelector('[data-form="amount-quick"] input'); if (i) i.focus(); }, 50);
+      return;
+    }
+    commit(() => M.addAmount(state, g.id, w.day, w.km, w.id));
+    toast(`${S.fmtAmount(w.km)} km eingetragen`);
+  },
+  'run-hide': (el) => { saveJSON('whoopWeg', [...loadJSON('whoopWeg', []), el.dataset.id].slice(-50)); render(); },
   'notion-refresh': () => refreshNotion({ quiet: false }),
   'toggle-badday': () => { saveJSON(badDayKey(), !isBadDay()); render(); },
   'design': (el) => {
@@ -607,7 +690,7 @@ const forms = {
   'amount-quick': (f) => {
     const n = parseAmount(f.amount.value);
     if (n == null) { toast('Bitte eine Zahl größer 0 eingeben, z. B. 5,5'); return; }
-    commit(() => M.addAmount(state, f.dataset.goal, f.dataset.day, n));
+    commit(() => M.addAmount(state, f.dataset.goal, f.dataset.day, n, f.dataset.run || ''));
     closeDialog();
     const g = M.getGoal(state, f.dataset.goal);
     toast(`${S.fmtAmount(n)}${g && g.unit ? ` ${g.unit}` : ''} eingetragen`);
@@ -773,6 +856,7 @@ function bindEvents() {
   $('dlg').addEventListener('click', (e) => { if (e.target === $('dlg')) closeDialog(); }); // Klick auf den Hintergrund
   $('importFile').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) readImport(f); });
 
+  window.addEventListener('focus', () => { if (!testMode && whoopConnecting()) whoopIfDue(); }); // zurück von der WHOOP-Anmeldung
   window.addEventListener('online', () => scheduleSync(300));
   window.addEventListener('offline', () => setSync('Offline', 'warn'));
   let lastDay = D.today();
@@ -788,7 +872,7 @@ function bindEvents() {
     setTimeout(() => { if (renderPending) { renderPending = false; safeRender(); } }, 50);
   });
   // Tageswechsel um 3 Uhr auch bei offener App mitbekommen
-  setInterval(() => { if (D.today() !== lastDay) { lastDay = D.today(); safeRender(); } }, 60_000);
+  setInterval(() => { if (!testMode) whoopIfDue(); if (D.today() !== lastDay) { lastDay = D.today(); safeRender(); } }, 60_000);
 }
 
 function initTimer() {

@@ -239,8 +239,15 @@ export function amountGoals(state) { return goals(state).filter((g) => g.kind ==
 export function amountEntries(state, goalId) {
   return list(state, 'amountLog').filter((e) => e.goalId === goalId).sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
 }
-export function addAmount(state, goalId, day, amount) {
-  return upsert(state, 'amountLog', newId(), { goalId, day, amount: Math.round(Number(amount) * 100) / 100 });
+// run: Trainings-ID, wenn ein Lauf aus WHOOP übernommen wurde (verhindert doppelte Vorschläge;
+// feste ID, damit derselbe Lauf auf zwei Geräten nur einmal zählt)
+export function addAmount(state, goalId, day, amount, run = '') {
+  return upsert(state, 'amountLog', run ? `run|${run}` : newId(), { goalId, day, amount: Math.round(Number(amount) * 100) / 100, ...(run ? { run } : {}) });
+}
+// Ziel, in das gelaufene Kilometer gehören
+export function runGoal(state) {
+  const km = amountGoals(state).filter((g) => /^(km|kilometer)$/i.test((g.unit || '').trim()));
+  return km.find((g) => /lauf|jog/i.test(`${g.habitLabel || ''} ${g.title}`)) || null;
 }
 export function deleteAmount(state, id) { remove(state, 'amountLog', id); }
 export function amountOnDay(state, goalId, day) {

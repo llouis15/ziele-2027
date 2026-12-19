@@ -18,7 +18,7 @@
   --tief: #1B2A4A;
   --gruen: #2E6B4F; --nein: #1B2A4A; --rot: #A33A2F; --rot-rand: #E1B4AE;
   --warn-bg: #F8EAD0; --warn-rand: #E2C38C; --fehler: #8A2E12; --fehler-bg: #F9E4D8; --spaet: #A83D19;
-  --ring-1: #1E7F58; --ring-2: #2F5BD3; --ring-3: #B4731A; --gewonnen: #E0962F;
+  --ring-1: #1E7F58; --ring-2: #2F5BD3; --ring-3: #B4731A; --ring-gelb: #D99A1C; --ring-rot: #C8473A; --gewonnen: #E0962F;
   --h0: #DDE2EA; --h1: #CBDBF8; --h2: #A3BFF3; --h3: #6C91E5; --h4: #2F5BD3; --h5: #14213F; --h-rand: #CFD6E2;
   --radius: 18px; --radius-k: 12px;
   --kurve: cubic-bezier(.2,.8,.2,1);
@@ -46,7 +46,7 @@
   --tief: #0D1833;
   --gruen: #237A56; --nein: #4A5B86; --rot: #FFB3A7; --rot-rand: rgba(255,179,167,.45);
   --warn-bg: rgba(255,196,106,.14); --warn-rand: rgba(255,196,106,.4); --fehler: #FFC3A8; --fehler-bg: rgba(255,140,90,.15); --spaet: #FFB38F;
-  --ring-1: #5FE0AE; --ring-2: #8FB2FF; --ring-3: #F2E6CC; --gewonnen: #8FB2FF;
+  --ring-1: #5FE0AE; --ring-2: #8FB2FF; --ring-3: #F2E6CC; --ring-gelb: #FFC861; --ring-rot: #FF8A7A; --gewonnen: #8FB2FF;
   --h0: rgba(255,255,255,.09); --h1: #2B4377; --h2: #3F62AE; --h3: #6C95F0; --h4: #A9C6FF; --h5: #F2E6CC; --h-rand: rgba(255,255,255,.16);
 }
 
@@ -83,15 +83,20 @@ a { color: var(--blau); }
 .pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--text-leise); flex: none; }
 .pill.ok::before { background: #2FA876; }
 .pill.warn::before { background: #E09A2B; }
-.uebersicht { margin-top: 14px; padding: 14px 10px 12px; border-radius: 22px; background: var(--karte); border: 1px solid var(--rand); box-shadow: var(--schatten); }
+.uebersicht { margin-top: 12px; padding: 10px 14px; border-radius: 18px; display: flex; justify-content: space-between; gap: 8px; background: var(--karte); border: 1px solid var(--rand); box-shadow: var(--schatten); }
 .ringe { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: center; }
 .ring { display: block; margin: 0 auto 4px; }
 .ring text { font-family: inherit; fill: var(--text); }
 .ring .bahn { stroke: var(--linie); }
 .ring-name { font-size: 12px; color: var(--text-leise); }
-.ueb-fuss { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 2px 14px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--linie); font-size: 12px; color: var(--text-leise); }
-.ueb-fuss b { color: var(--text); font-weight: 600; }
-.jahr-knopf { background: none; border: 0; padding: 0 4px; min-height: 44px; font-size: 12px; color: var(--blau); text-decoration: underline; text-underline-offset: 3px; }
+.ring-name small { display: block; font-size: 11px; min-height: 1.3em; }
+.mini { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mini .ring { margin: 0; flex: none; }
+.mini-wert { font-size: 15px; font-weight: 700; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mini-name { font-size: 11px; color: var(--text-leise); white-space: nowrap; }
+.flamme { font-size: 13px; margin-right: 3px; }
+.jahr-info { font-size: 12px; color: var(--text-leise); margin-top: 2px; }
+.jahr-knopf { background: none; border: 0; padding: 0; min-height: 44px; margin: -10px 0 -12px; font-size: 12px; color: var(--blau); text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- Inhalt ---------- */
 .inhalt { padding: 14px 16px calc(112px + env(safe-area-inset-bottom)); max-width: 760px; margin: 0 auto; }
@@ -412,6 +417,28 @@ svg.strich { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap
   --k-privat: #6E9CFF; --k-privat-bg: #203463; --k-feiertag: #F0776D; --k-feiertag-bg: #43232A; }
 :root[data-theme="dark"] :is(.k-arbeit, .k-sport, .k-tr, .k-privat, .k-feiertag) { --kt: var(--text); }
 
+/* ---------- WHOOP und Sport ---------- */
+.whoop-karte { margin-top: 10px; padding: 12px 10px 10px; }
+.inhalt > .whoop-karte { margin-top: 0; padding: 14px; }
+.whoop-knopf { display: block; width: 100%; background: none; border: 0; padding: 0; border-radius: 12px; }
+.whoop-text { display: block; margin: 4px auto 0; text-align: center; }
+.whoop-karte .hinweis-fehler { margin-top: 8px; }
+.werte { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); text-align: center; border-top: 1px solid var(--linie); margin-top: 8px; padding-top: 10px; }
+.werte b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+.werte span { font-size: 12px; color: var(--text-leise); }
+.laeufe { margin-bottom: 14px; }
+.wochen { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; text-align: center; font-size: 11px; color: var(--text-leise); margin-top: 6px; }
+.woche { display: flex; flex-direction: column; gap: 4px; }
+.w-km { min-height: 1.3em; color: var(--text); font-weight: 600; white-space: nowrap; }
+.w-bahn { height: 84px; border-radius: 7px; background: var(--linie); display: flex; align-items: flex-end; overflow: hidden; }
+.w-bahn > i { display: block; width: 100%; background: var(--balken); opacity: .6; border-radius: 7px; }
+.woche.jetzt .w-bahn > i { opacity: 1; }
+.woche.jetzt .w-tag { color: var(--blau); font-weight: 600; }
+.belastung { text-align: right; flex: none; }
+.belastung b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+.belastung small { font-size: 11px; color: var(--text-leise); }
+h2 small.leise { font-size: 13px; font-weight: 400; }
+
 /* ---------- Bewegung ---------- */
 /* .einstieg setzt app.js beim Öffnen, beim Reiterwechsel und beim Umschalten hell/dunkel.
    --v ist die bereits vergangene Zeit: Wird währenddessen neu gezeichnet, läuft die Bewegung weiter statt neu zu starten. */
@@ -427,6 +454,8 @@ svg.strich { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap
   .einstieg .monat { animation: auf .5s ease both; animation-delay: calc(250ms + var(--v, 0ms)); }
   .pop { animation: pop .34s var(--kurve); }
   .pop .k-haken { animation: pop-haken .42s var(--kurve); }
+  .neu .ring .wert { animation: rund 1s var(--kurve); }
+  .einstieg .w-bahn > i { animation: wachs .8s var(--kurve) both; animation-delay: calc(200ms + var(--v, 0ms)); }
   .dlg[open] { animation: hoch .3s var(--kurve); }
   .dlg[open]::backdrop { animation: auf .25s ease; }
   .auf { animation: auf .3s ease; }
@@ -445,6 +474,7 @@ svg.strich { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap
 @keyframes hoch { from { opacity: 0; transform: translateY(24px); } }
 @keyframes auf { from { opacity: 0; } }
 @keyframes breit { from { width: 0; } }
+@keyframes wachs { from { height: 0; } }
 @keyframes rund { from { stroke-dasharray: 0 100; } }
 @keyframes pop { 0% { transform: scale(.95); } 60% { transform: scale(1.025); } }
 @keyframes pop-haken { 0% { transform: scale(.4); } 60% { transform: scale(1.2); } }
