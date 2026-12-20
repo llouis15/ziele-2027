@@ -10,6 +10,7 @@ import {
 export const KINDS = {
   meilenstein: 'Meilenstein (Teilschritte, am Ende abhaken)',
   gewohnheit: 'Tägliche Gewohnheit (80 % der Tage)',
+  wiederkehrend: 'Nur wiederkehrende Aufgaben (80 % der Termine)',
   training: 'Training nach Plan (80 % der geplanten)',
   monatscheck: 'Monats-Check (Ja/Nein, 12 Monate)',
   wochencheck: 'Wochen-Check (Ja/Nein, 52 Wochen)',

@@ -182,6 +182,24 @@ ok(D.isoWeekKey('2026-07-02') === '2026-W27', 'Kalenderwoche im Sommer (Sommerze
   ok(rs.need === Math.ceil((rs.total - 1) * 0.8), 'Ziel: 80 % der Termine ohne entfallene');
   const gp = S.goalProgress(r, g);
   ok(gp.pct > 0 && gp.pct < 1 && /Wiederkehrend 1 von/.test(gp.text), 'wiederkehrende Aufgaben zählen in den Ziel-Fortschritt');
+  // Messart „Nur wiederkehrende Aufgaben“
+  const w = emptyState();
+  const wa = M.addArea(w, 'Test');
+  const wg = M.addGoal(w, { title: 'Ich mache regelmäßig Übungen.', areaId: wa.id, kind: 'gewohnheit', habitLabel: 'Übung' }, '2027-01-01');
+  const now = () => M.getGoal(w, wg.id);
+  ok(M.habitGoals(w).length === 1, 'Gewohnheit: Kachel da');
+  M.updateGoal(w, wg.id, { kind: 'wiederkehrend' });
+  ok(M.habitGoals(w).length === 0 && M.amountGoals(w).length === 0 && M.checkFrequency(now()) === null, 'Nur wiederkehrend: keine Kachel, kein Check');
+  ok(S.goalProgress(w, now()).pct === 0 && /Noch keine/.test(S.goalProgress(w, now()).text), 'Nur wiederkehrend: ohne Aufgabe 0 %');
+  const wr = M.addRecurring(w, wg.id, 'Übung', 'woche', 7, '2027-01-01');
+  M.addStep(w, wg.id, 'Teilschritt');
+  const occs = M.occurrences(wr);
+  ok(M.recurringForDay(w, occs[0].opens).length === 1, 'Nur wiederkehrend: Aufgabe steht unter Wiederkehrend');
+  occs.slice(0, 21).forEach((o) => M.setRecurringStatus(w, wr, o.period, 'erledigt', o.opens));
+  ok(S.goalProgress(w, now()).pct === 50 && S.goalProgress(w, now()).text === '21 von 42 nötigen Terminen' && S.overallProgress(w, '2027-06-01') === 50, 'Nur wiederkehrend: Fortschritt allein aus den Aufgaben');
+  occs.slice(21, 45).forEach((o) => M.setRecurringStatus(w, wr, o.period, 'erledigt', o.opens));
+  ok(S.goalProgress(w, now()).pct === 100, 'Nur wiederkehrend: 100 % bei 80 % der Termine');
+  ok(validateState(JSON.parse(JSON.stringify(w))) === null, 'Nur wiederkehrend: Stand bleibt gültig');
   const late = M.addRecurring(r, g.id, 'Später angelegt', 'woche', 3, '2027-06-15');
   ok(M.occurrences(late)[0].opens === '2027-06-16', 'mitten im Jahr angelegt: zählt ab dem nächsten Termin');
   M.deleteGoal(r, g.id);

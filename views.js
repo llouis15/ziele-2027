@@ -760,6 +760,7 @@ export function goalDialog(ctx, goalId) {
 
   let body = `<div class="karte"><p><b>${p.pct == null ? 'Platzhalter' : pct(p.pct)}</b> · ${esc(p.text)}</p>${p.pct == null ? '' : `<div style="margin-top:8px">${bar(p.pct)}</div>`}
     ${g.kind === 'meilenstein' ? `<div class="knopfreihe" style="margin-top:10px"><button type="button" class="knopf ${g.done ? '' : 'haupt'} klein" data-a="goal-done" data-id="${g.id}">${g.done ? 'Doch noch nicht erreicht' : 'Ziel erreicht'}</button></div>` : ''}
+    ${g.kind === 'wiederkehrend' ? '<p class="leise klein" style="margin-top:8px">Hier zählen nur die wiederkehrenden Aufgaben weiter unten, Teilschritte nicht. Oben unter „Heute“ gibt es dafür keine Kachel.</p>' : ''}
     ${g.kind === 'regelwerk' ? `<p class="leise klein" style="margin-top:8px">Sobald alle Teilschritte erledigt sind, beginnt der Monats-Check.</p>` : ''}
   </div>`;
 

@@ -153,7 +153,7 @@ export function trainingStats(state, t = today()) {
 // ---------- Fortschritt pro Ziel (0–100) ----------
 export function goalProgress(state, g, t = today(), cache = {}) {
   const base = baseProgress(state, g, t, cache);
-  if (base.pct == null) return base;
+  if (base.pct == null || g.kind === 'wiederkehrend') return base; // dort sind die Aufgaben schon der ganze Fortschritt
   const rs = recurringStats(state, g.id);
   if (!rs.count || rs.total - rs.skipped === 0) return base; // keine möglichen Termine → zählt nicht
   const text = `${base.text} · Wiederkehrend ${rs.done} von ${rs.need}`;
@@ -177,6 +177,11 @@ function baseProgress(state, g, t, cache) {
         min += h.minutes || 0;
       }
       return { pct: Math.min(100, (n / HABIT_TARGET_DAYS) * 100), text: `${n} von ${HABIT_TARGET_DAYS} Tagen${min ? ` · ${min < 60 ? `${min} Min.` : `${fmtAmount(Math.round(min / 6) / 10)} Std.`}` : ''}` };
+    }
+    case 'wiederkehrend': { // keine Kachel, nur die Aufgaben unter „Wiederkehrend“ zählen
+      const rs = recurringStats(state, g.id);
+      if (!rs.count) return { pct: 0, text: 'Noch keine wiederkehrende Aufgabe angelegt' };
+      return { pct: rs.share * 100, text: rs.need ? `${rs.done} von ${rs.need} nötigen Terminen` : 'Keine Termine in diesem Jahr' };
     }
     case 'training': {
       const ts = cache.training || (cache.training = trainingStats(state, t));
