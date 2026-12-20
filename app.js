@@ -31,7 +31,7 @@ let state = demo ? buildDemo() : (loadJSON('state', null) || emptyState());
 if (demo) saveJSON('state', state);
 let conflicts = loadJSON('conflicts2', []);
 let tab = loadJSON('tab', 'dashboard');
-let showYesterday = false;
+let viewDay = ''; // Tag im Reiter „Heute“; leer = heute
 let timerOpen = false; // Timer-Einstellungen im Reiter Bereiche aufgeklappt?
 let stepOpen = loadJSON('schrittOffen', false) === true; // Karte „Nächster Schritt“ aufgeklappt?
 let trainingsOpen = false; // Liste „Letzte Trainings“ im Reiter Sport aufgeklappt?
@@ -159,7 +159,7 @@ function wantBrief() {
   saveJSON('briefWunsch', Date.now());
   briefResult = '';
   if (tab !== 'dashboard') { tab = 'dashboard'; saveJSON('tab', tab); }
-  showYesterday = false;
+  viewDay = '';
 }
 // result: 'geladen' (Laden ist durch) oder 'fehler' (ging nicht): dann zeigen, was da ist. Ohne Ergebnis nur den Brief von heute.
 let briefResult = '';
@@ -268,12 +268,22 @@ function renderSettingsSafely() {
   if (dialog && dialog.kind === 'settings') renderDialog();
 }
 
+// Angezeigter Tag: zurück bis zum Beginn der Zählung, nie in die Zukunft
+function shownDay() {
+  const t = D.today();
+  return viewDay && viewDay < t && viewDay >= D.yearStart() ? viewDay : t;
+}
+function showDay(day) {
+  viewDay = day < D.today() ? day : '';
+  render();
+}
+
 function ctx() {
   const set0 = M.settings(state);
   D.setProbe(!!set0.probelauf, null, set0.probeSince);
   return {
     state, t: D.today(), tab, sync, testMode, demo, conflicts, hasData: hasData(), openGoals, timerOpen, stepOpen, trainingsOpen,
-    showYesterday, badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
+    day: shownDay(), badDay: isBadDay(), bingoEdit, timer: T.timerState(M.settings(state).pomodoroWork),
     account: account(), diag: diagnose(), notion: notionCtx(), whoop: whoopCtx(), cal: calCtx(), push: testMode ? { status: 'none' } : P.status(), brief: demo ? demoBrief() : notionEnabled() ? N.cached().brief : null,
   };
 }
@@ -365,7 +375,10 @@ function renderDialog() {
   else if (kind === 'html') html = arg;
   const box = $('dlgInhalt');
   const scroll = $('dlg').scrollTop;
+  const news = box.querySelector && box.querySelector('.b-news'); // zugeklappte Nachrichten bleiben beim Neuzeichnen zu
+  const closed = !!news && !news.open;
   box.innerHTML = html;
+  if (closed && box.querySelector('.b-news')) box.querySelector('.b-news').open = false;
   $('dlg').scrollTop = scroll;
   if ($('dlg').open) startWheels();
 }
@@ -639,7 +652,13 @@ const actions = {
   },
   'conflict-clear': () => { conflicts = []; saveJSON('conflicts2', conflicts); render(); renderDialog(); },
 
-  'toggle-yesterday': () => { showYesterday = !showYesterday; render(); },
+  'day-step': (el) => {
+    const step = Number(el.dataset.step);
+    showDay(D.addDays(shownDay(), step));
+    const same = document.querySelector(`.tag-pfeil[data-step="${step}"]`); // Tastatur: Fokus bleibt auf dem Pfeil
+    if (same) (same.disabled ? document.querySelector('.tag-pfeil:not(:disabled)') || same : same).focus({ preventScroll: true });
+  },
+  'day-today': () => showDay(D.today()),
   'heat-day': (el) => openDialog('day', el.dataset.day),
   'probe-info': () => openDialog('probe'),
   'brief': () => openDialog('brief'),
@@ -944,8 +963,9 @@ const forms = {
   },
   'session-move': (f) => {
     const to = f.day.value;
-    if (!D.inYear(to) || to < D.addDays(D.today(), -1)) { toast('Bitte ein Datum ab gestern in 2027 wählen'); return; }
     const s = sessionOf(dialog.arg);
+    const min = V.moveFrom(s ? s.day : D.today(), D.today());
+    if (!D.inYear(to) || to < min) { toast(`Bitte ein Datum ab ${D.fmtDay(min)} wählen`); return; }
     if (s) commit(() => M.moveSession(state, s, to));
     closeDialog();
     toast(`Verschoben auf ${D.fmtDay(to)}`);
@@ -1059,7 +1079,7 @@ function bindEvents() {
     if (tabBtn) {
       tab = tabBtn.dataset.tab;
       saveJSON('tab', tab);
-      showYesterday = false;
+      viewDay = '';
       entry();
       render();
       window.scrollTo(0, 0);
@@ -1096,7 +1116,7 @@ function bindEvents() {
   let lastDay = D.today();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (D.today() !== lastDay) { lastDay = D.today(); showYesterday = false; safeRender(); }
+    if (D.today() !== lastDay) { lastDay = D.today(); viewDay = ''; safeRender(); }
     // Zurück in der App = "Öffnen": hier darf eine abgelaufene Anmeldung still erneuert werden.
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => runSync({ allowRedirect: true }), 300);
@@ -1106,7 +1126,7 @@ function bindEvents() {
     setTimeout(() => { if (renderPending) { renderPending = false; safeRender(); } }, 50);
   });
   // Tageswechsel um 3 Uhr auch bei offener App mitbekommen
-  setInterval(() => { if (!testMode) whoopIfDue(); if (D.today() !== lastDay) { lastDay = D.today(); safeRender(); } }, 60_000);
+  setInterval(() => { if (!testMode) whoopIfDue(); if (D.today() !== lastDay) { lastDay = D.today(); if (document.visibilityState !== 'visible') viewDay = ''; safeRender(); } }, 60_000);
 }
 
 function initTimer() {

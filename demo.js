@@ -175,6 +175,8 @@ export function buildDemo() {
 export function demoBrief() {
   const p = (x, b) => ({ t: 'p', r: [{ x, b: !!b, i: false, u: '' }] });
   const li = (x) => ({ t: 'li', r: [{ x, b: false, i: false, u: '' }] });
+  const s = (x, u = '') => ({ x, b: false, i: false, u });
+  const news = (group, title, text) => ({ t: 'li', r: [s(`${group} · `), s(title, 'https://example.com/nachricht'), s(` · ${text} · Beispielzeitung, 16.06.`)] });
   const h = (x) => ({ t: 'h', r: [{ x, b: false, i: false, u: '' }] });
   return {
     edited: new Date('2027-06-16T06:17:00').toISOString(),
@@ -187,6 +189,10 @@ export function demoBrief() {
       li('14:00–15:00 · Team-Meeting · Raum 2 · Arbeit'), li('18:30–19:30 · Schwimmen · Sport'),
       h('Postfach'), li('Ferienhaus Portugal: Die Vermieterin fragt nach eurer Ankunftszeit.'),
       h('Morgen'), li('07:00–07:45 · Lauf am Morgen · Sport'), li('10:00–11:00 · Zahnarzt · Privat'), p('Morgen wird es mit 26° noch etwas wärmer, sonnig.'),
+      h('Nachrichten'),
+      news('Deutschland', 'Neues Bahnangebot für den Sommer', 'Ab Juli fahren auf mehreren Strecken zusätzliche Züge.'),
+      news('Deutschland', 'Beispielstadt eröffnet längsten Radweg', 'Die Strecke verbindet drei Stadtteile und ist durchgehend beleuchtet.'),
+      news('Welt', 'Forschende kartieren unbekanntes Riff', 'Das Riff liegt in großer Tiefe und ist mehrere Kilometer lang.'),
     ],
   };
 }
@@ -208,7 +214,7 @@ export function demoWhoop() {
     v: 2,
     recoveries: nights.map(([score, hrv, rhr], i) => ({ sleepId: `schlaf-${i}`, cycleId: `tag-${i}`, state: 'SCORED', score, hrv, rhr })),
     sleeps: nights.map(([, , , perf, min], i) => ({
-      id: `schlaf-${i}`, start: at(15 - i, '22:48'), end: at(16 - i, '06:41'), tz: '+02:00', nap: false, state: 'SCORED', perf, asleep: min * MIN, deep: Math.round(min * 0.44) * MIN, need: 492 * MIN,
+      id: `schlaf-${i}`, start: at(15 - i, '22:48'), end: at(16 - i, '06:41'), tz: '+02:00', nap: false, state: 'SCORED', perf, asleep: min * MIN,
     })),
     cycles: nights.map((n, i) => ({ id: `tag-${i}`, start: at(15 - i, '22:48'), tz: '+02:00', state: 'SCORED', strain: n[5] })),
     cycle: { start: at(15, '22:48'), end: '', state: 'SCORED', strain: nights[0][5] },

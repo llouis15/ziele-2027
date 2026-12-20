@@ -294,7 +294,9 @@ svg.strich { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap
 .dlg .toast { position: fixed; }
 
 /* Kopf: Sync-Knopf + Zahnrad */
-.kopf-knoepfe { display: flex; align-items: center; gap: 6px; }
+.kopf-knoepfe { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.kopf-knoepfe .pill { min-width: 0; }
+.pill span { overflow: hidden; text-overflow: ellipsis; }
 .zahnrad { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
   border: 1px solid var(--rand); border-radius: 50%; background: var(--karte); color: var(--text); box-shadow: var(--schatten); cursor: pointer; }
 .zahnrad-punkt { position: absolute; top: 7px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: #F2A93B; }
@@ -347,9 +349,13 @@ svg.strich { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap
 .pfeil { display: inline-block; width: 1em; color: var(--blau); }
 .ziel-schritte { padding: 0 0 12px 1.1em; }
 .ziel-schritte .schritt-neu { margin: 6px 0 8px; }
-/* Heute-Kopf: Datum und Gestern-Symbol */
+/* Heute-Kopf: Pfeile zum Blättern, darunter das Datum */
 .kopf-datum { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; margin-top: 2px; }
-.gestern-knopf { min-width: 44px; min-height: 44px; font-size: 18px; color: var(--blau); border-color: var(--hellblau); }
+.tag-wahl { flex: none; display: flex; align-items: center; margin-left: -12px; }
+.tag-wahl .kopf-titel { min-width: 92px; text-align: center; font-size: 22px; white-space: nowrap; }
+.tag-pfeil { flex: none; width: 40px; height: 44px; display: grid; place-items: center; background: none; border: 0; padding: 0; color: var(--blau); touch-action: manipulation; }
+.tag-pfeil svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.tag-pfeil:disabled { color: var(--text-leise); opacity: .35; }
 /* Nächster Schritt einklappbar */
 .schritt-balken { display: flex; justify-content: space-between; align-items: center; width: 100%; margin-top: 12px; background: var(--aktion); box-shadow: var(--schatten); color: #fff; border: 0; border-radius: var(--radius); padding: 10px 16px; min-height: 44px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; text-align: left; }
 .schritt-karte .s-kopf { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
@@ -418,6 +424,16 @@ svg.strich { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap
 .b-zk > span:nth-child(odd) { color: var(--text-leise); }
 .b-zk > span:nth-child(even) { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .b-zk .b-notiz { grid-column: 1 / -1; }
+.b-news summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; list-style: none; }
+.b-news summary::-webkit-details-marker { display: none; }
+.b-news summary h3 { margin: 0; flex: 1; }
+.b-news summary::after { content: '▸'; color: var(--blau); }
+.b-news[open] summary::after { content: '▾'; }
+.b-gruppe { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-leise); margin: 14px 0 6px; }
+summary + .b-gruppe { margin-top: 2px; }
+.b-news .b-item { grid-template-columns: 1fr; }
+.b-news .b-titel a { color: inherit; text-decoration: underline; text-decoration-color: var(--hellblau); text-underline-offset: 3px; }
+.b-quelle { font-size: 12px; color: var(--text-leise); margin-top: 4px; }
 .b-fuss { font-size: 12px; color: var(--text-leise); text-align: center; margin: 0; }
 .b-fuss a { color: var(--blau); }
 :root[data-theme="dark"] .b-brief { --k-arbeit: #E9C246; --k-arbeit-bg: #3A3115; --k-sport: #45C487; --k-sport-bg: #15372E; --k-tr: #9AA4B0; --k-tr-bg: #2A3550;

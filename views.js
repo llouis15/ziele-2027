@@ -32,24 +32,25 @@ export function backupDue(ctx) {
 }
 
 export function header(ctx) {
-  const { t, tab, sync, showYesterday } = ctx;
+  const { t, tab, sync, day } = ctx;
   const due = backupDue(ctx);
-  const pill = `<div class="kopf-knoepfe"><button type="button" class="pill ${sync.kind}" data-a="sync-now" aria-label="Sync-Status: ${esc(sync.text)}. Antippen synchronisiert jetzt">${esc(sync.text)}</button>
+  const pill = `<div class="kopf-knoepfe"><button type="button" class="pill ${sync.kind}" data-a="sync-now" aria-label="Sync-Status: ${esc(sync.text)}. Antippen synchronisiert jetzt"><span>${esc(sync.text)}</span></button>
     <button type="button" class="zahnrad" data-a="settings" aria-label="Einstellungen${due ? ' – Backup fällig' : ''}">${GEAR}${due ? '<span class="zahnrad-punkt" aria-hidden="true"></span>' : ''}</button></div>`;
   if (tab !== 'dashboard') {
     const titles = { fokus: 'Bereiche', sport: 'Sport', bingo: 'Ziele-Bingo', roadmap: 'Roadmap' };
     return `<div class="kopf-innen"><div class="kopf-zeile"><div><h1 class="kopf-titel">${titles[tab]}</h1><div class="wort">2027 · DISZIPLIN</div></div>${pill}</div></div>`;
   }
-  // Reiter „Heute“: Tag steht direkt im Kopf, das Datum öffnet den Morning Brief
-  const day = showYesterday ? D.addDays(t, -1) : t;
-  const label = D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' });
-  const swap = showYesterday ? 'Zurück zu heute' : 'Gestern nachtragen';
+  // Reiter „Heute“: Pfeile blättern durch die Tage, das Datum darunter öffnet den Morning Brief
+  const ago = D.diffDays(day, t);
+  const label = ago ? `${D.fmtDay(day, { weekday: 'long' })} · ${ago === 1 ? 'gestern' : `vor ${ago} Tagen`}` : D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' });
+  const title = `<h1 class="kopf-titel">${ago ? esc(D.fmtDay(day, { day: 'numeric', month: 'short' })) : 'Heute'}</h1>`;
+  const arrow = (step, name, off) => `<button type="button" class="tag-pfeil" data-a="day-step" data-step="${step}" aria-label="${name}, gezeigt: ${esc(D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' }))}" ${off ? 'disabled' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${step < 0 ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}"/></svg></button>`;
   return `<div class="kopf-innen">
-    <div class="kopf-zeile"><h1 class="kopf-titel">${showYesterday ? 'Gestern' : 'Heute'}</h1>${pill}</div>
-    <div class="kopf-datum">${!showYesterday && briefInfo(ctx)
+    <div class="kopf-zeile">${ctx.hasData ? `<div class="tag-wahl">${arrow(-1, 'Einen Tag zurück', day <= D.yearStart())}${title}${arrow(1, 'Einen Tag vor', !ago)}</div>` : title}${pill}</div>
+    <div class="kopf-datum">${!ago && briefInfo(ctx)
       ? `<button type="button" class="datum-knopf" data-a="brief" aria-haspopup="dialog" aria-label="${esc(label)} – Morning Brief öffnen">${esc(label)} <span class="brief-punkt" aria-hidden="true">☀</span></button>`
       : `<span class="leise">${esc(label)}</span>`}
-      ${ctx.hasData ? `<button type="button" class="icon-knopf gestern-knopf" data-a="toggle-yesterday" aria-label="${swap}" title="${swap}">${showYesterday ? '↷' : '↶'}</button>` : ''}</div>
+      ${ago ? '<button type="button" class="link klein" data-a="day-today">Zurück zu heute</button>' : ''}</div>
   </div>`;
 }
 
@@ -151,6 +152,12 @@ function tiles(ctx, day) {
     h += `<button type="button" class="kachel leer" data-a="plan-open" data-id="${trainingGoal.id}">+ Trainingsplan anlegen</button>`;
   }
   return h || '<p class="leise">Keine Gewohnheiten angelegt.</p>';
+}
+
+// Gestrichene Trainings eines früheren Tages (die der letzten Tage stehen auch im Reiter Sport)
+function struckCard(ctx, day) {
+  const rows = M.struckSessions(ctx.state, day).map((l) => `<li class="entfallen"><span class="schritt-text">${esc(l.label)}<small>Training gestrichen</small></span><button type="button" class="link klein" data-a="session-restore" data-id="${esc(l.id)}">zurückholen</button></li>`).join('');
+  return rows ? `<div class="karte" style="margin-top:10px"><ul class="schritt-liste">${rows}</ul></div>` : '';
 }
 
 function nextStepCard(ctx) {
@@ -350,14 +357,14 @@ export function dayDialog(ctx, day) {
 function recurringCard(ctx, day) {
   const items = M.recurringForDay(ctx.state, day);
   if (!items.length) return '';
-  const rows = items.map(({ r, occ, status, overdue }) => {
+  const rows = items.map(({ r, occ, status, overdue, on }) => {
     const g = M.getGoal(ctx.state, r.goalId);
     const done = status === 'erledigt';
     const skip = status === 'entfaellt';
     const until = r.rhythm === 'taeglich' || r.rhythm === 'werktags' ? '' : ` · nachholbar bis ${esc(D.fmtDay(occ.closes, { weekday: 'short', day: 'numeric', month: 'numeric' }))}`;
     return `<li class="${skip ? 'entfallen' : ''}">
       <button type="button" class="haken ${done ? 'an' : ''}" data-a="rec-toggle" data-id="${esc(r.id)}" data-p="${esc(occ.period)}" data-day="${day}" aria-pressed="${done}" aria-label="${esc(r.text)} ${done ? 'erledigt' : 'abhaken'}" ${skip ? 'disabled' : ''}>${done ? '✓' : ''}</button>
-      <div class="schritt-text">${esc(r.text)}<small>${esc(g ? g.title : '')} · ${esc(M.RHYTHMS[r.rhythm])}${overdue && !done && !skip ? until : ''}</small></div>
+      <div class="schritt-text">${esc(r.text)}<small>${esc(g ? g.title : '')} · ${esc(M.RHYTHMS[r.rhythm])}${overdue && !done && !skip ? until : ''}${done && on && on !== day ? ` · erledigt am ${esc(D.fmtDay(on, { weekday: 'short', day: 'numeric', month: 'numeric' }))}` : ''}</small></div>
       ${done ? '' : `<button type="button" class="link klein" data-a="rec-skip" data-id="${esc(r.id)}" data-p="${esc(occ.period)}" data-day="${day}">${skip ? 'doch machen' : 'entfällt'}</button>`}
     </li>`;
   }).join('');
@@ -404,18 +411,18 @@ function notionCard(ctx) {
 }
 
 export function dashboard(ctx) {
-  const { t, showYesterday, hasData } = ctx;
+  const { t, day, hasData } = ctx;
+  const past = day !== t;
   if (!hasData) return banners(ctx) + onboarding();
-  const day = showYesterday ? D.addDays(t, -1) : t;
   const before = t < D.yearStart();
   return `${banners(ctx)}
-    <section aria-label="Heute">
-      ${showYesterday ? '' : whoopRings(ctx)}
+    <section aria-label="${past ? esc(D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' })) : 'Heute'}">
+      ${past ? '' : whoopRings(ctx)}
       ${before ? '<p class="leise klein" style="margin-top:4px">Gewohnheiten zählen ab 1. Januar. Teilschritte, die du schon vorher erledigst, zählen als Vorbereitung mit. <button type="button" class="link" data-a="probe-info">Schon im Dezember ausprobieren?</button></p>' : ''}
       <div class="kacheln">${tiles(ctx, day)}</div>
-      ${showYesterday ? '' : nextStepCard(ctx)}
+      ${past ? struckCard(ctx, day) : nextStepCard(ctx)}
       ${recurringCard(ctx, day)}
-      ${showYesterday ? '' : notionCard(ctx)}
+      ${past ? '' : notionCard(ctx)}
     </section>
     ${heatmap(ctx)}`;
 }
@@ -491,8 +498,6 @@ function whoopCard(ctx) {
   const cells = [
     v.hrv == null ? '' : cell(`${Math.round(v.hrv)} ms`, `HRV${mean(avg.hrv)}`),
     v.rhr == null ? '' : cell(`${Math.round(v.rhr)}`, `Ruhepuls${mean(avg.rhr)}`),
-    v.need == null ? '' : cell(hours(v.need), 'Schlafbedarf'),
-    v.deep == null ? '' : cell(hours(v.deep), 'Tief- und REM-Schlaf'),
   ].join('');
   return `<section class="karte whoop-karte" aria-label="WHOOP heute"><div class="abschnitt" style="margin:0 0 8px"><h3>Heute mit WHOOP</h3><button type="button" class="link klein" data-a="whoop-refresh" aria-label="WHOOP neu laden${when ? `, Stand ${esc(when)}` : ''}">${w.loading ? 'lädt …' : `↻ ${esc(when)}`}</button></div>
     ${html}${whoopStatus(w, v)}
@@ -728,7 +733,7 @@ export function habitDialog(ctx, { id, day, edit }) {
   const done = M.habitDone(state, g.id, day);
   const row = (attrs, on, text) => `<li><button type="button" class="haken ${on ? 'an' : ''}" ${attrs} aria-pressed="${on}" aria-label="${esc(text)} ${on ? 'erledigt' : 'abhaken'}">${on ? '✓' : ''}</button><span class="schritt-text ${on ? 'erledigt' : ''}">${esc(text)}</span></li>`;
   const pencil = `<button type="button" class="dlg-zu dlg-stift" data-a="habit-edit" aria-label="${edit ? 'Bearbeiten beenden' : 'Bearbeiten'}" aria-pressed="${!!edit}">${edit ? '✓' : '<svg class="strich" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z M14 7l3 3"/></svg>'}</button>`;
-  let body = day === t ? '' : `<p class="leise klein" style="margin-bottom:6px">Für ${esc(D.fmtDay(day, { weekday: 'long' }))}</p>`;
+  let body = day === t ? '' : `<p class="leise klein" style="margin-bottom:6px">Für ${esc(D.fmtDay(day, { weekday: 'long', day: 'numeric', month: 'long' }))}</p>`;
   if (edit) {
     body += `${subs.length ? `<ul class="schritt-liste">${subs.map((s) => `<li><input class="eingabe" data-sub-f data-id="${esc(s.id)}" value="${esc(s.text)}" maxlength="80" aria-label="Unterpunkt"><button type="button" class="dlg-zu" data-a="sub-del" data-id="${esc(s.id)}" aria-label="${esc(s.text)} löschen">×</button></li>`).join('')}</ul>` : ''}
       <form class="formular" data-form="sub-add" style="margin-top:8px"><div style="display:flex;gap:8px"><input class="eingabe" name="text" maxlength="80" placeholder="Neuer Unterpunkt" autocomplete="off" aria-label="Neuer Unterpunkt"><button class="knopf" type="submit">+</button></div></form>`;
@@ -914,6 +919,12 @@ export function newGoalDialog(ctx, areaId) {
     </form>`);
 }
 
+// Frühester Tag zum Verschieben: gestern, bei einem älteren Training dessen eigener Tag
+export function moveFrom(day, t) {
+  const min = [day, D.addDays(t, -1)].sort()[0];
+  return min < D.yearStart() ? D.yearStart() : min;
+}
+
 export function sessionDialog(ctx, s) {
   return dlgFrame(s.label, `
     <p class="leise">${esc(D.fmtDay(s.day, { weekday: 'long', day: 'numeric', month: 'long' }))}${s.from ? ` · ${clock(s.from)}–${clock(s.to)} Uhr` : ''}${s.optional ? ' · optional' : ''}${s.movedFrom ? ` · verschoben vom ${esc(D.fmtDay(s.movedFrom))}` : ''}</p>
@@ -923,7 +934,7 @@ export function sessionDialog(ctx, s) {
     </div>
     ${s.logId ? `<p class="leise klein" style="margin-top:12px">Gestrichen zählt nicht als geplant. Verschieben geht direkt im Google-Kalender „Sport“${s.run ? ', bei Läufen von Runna in der Runna-App' : ''}.</p>` : `<hr class="trenner">
     <form class="formular" data-form="session-move">
-      <label class="feld">Auf einen anderen Tag verschieben<input type="date" name="day" required min="${D.addDays(D.today(), -1) < D.yearStart() ? D.yearStart() : D.addDays(D.today(), -1)}" max="${D.yearEnd()}" value="${D.addDays(s.day, 1)}"></label>
+      <label class="feld">Auf einen anderen Tag verschieben<input type="date" name="day" required min="${moveFrom(s.day, ctx.t)}" max="${D.yearEnd()}" value="${D.addDays(s.day, 1)}"></label>
       <button type="submit" class="knopf">Verschieben</button>
     </form>
     <p class="leise klein" style="margin-top:10px">Gestrichen zählt nicht als geplant. Verschoben bleibt geplant – am neuen Tag.</p>`}`);

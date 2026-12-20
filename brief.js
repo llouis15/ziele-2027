@@ -41,7 +41,7 @@ const plain = (b) => b.r.map((s) => s.x).join('').replace(/\s+/g, ' ').trim();
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 // Reihenfolge zählt: Postfach vor „heute“, „Morgen“ nur als eigenes Wort am Anfang (nicht „Morgens“, nicht „Guten Morgen“)
 const SECTIONS = [
-  ['postfach', /^(postfach|mails?|e-mails?)\b/i], ['zeitkonto', /^zeitkonto\b/i], ['wetter', /^wetter\b/i],
+  ['postfach', /^(postfach|mails?|e-mails?)\b/i], ['zeitkonto', /^zeitkonto\b/i], ['wetter', /^wetter\b/i], ['nachrichten', /^(nachrichten|news)\b/i],
   ['morgen', /^(morgen\b(?!s)|ausblick)/i], ['tag', /^(dein tag|termine|heute\b|tagesplan)/i],
 ];
 const CATS = { arbeit: 'arbeit', privat: 'privat', sport: 'sport', tr: 'tr', trading: 'tr', feiertag: 'feiertag' };
@@ -59,6 +59,8 @@ export function parseBrief(blocks) {
   for (const b of blocks || []) {
     if (!b || !Array.isArray(b.r)) continue;
     const txt = plain(b);
+    // Gruppen der Nachrichten als eigene Zeile oder Überschrift: gelten für die Meldungen darunter
+    if (cur && cur.key === 'nachrichten' && NEWS_GROUP.test(txt)) { cur.group = cap(NEWS_GROUP.exec(txt)[1]); continue; }
     if (b.t === 'h') {
       const m = txt.length <= 30 ? SECTIONS.find(([, re]) => re.test(txt)) : null;
       if (m && !out.sec[m[0]]) { cur = { key: m[0], title: txt, items: [], notes: [] }; out.sec[m[0]] = cur; inOther = false; }
@@ -67,14 +69,14 @@ export function parseBrief(blocks) {
       continue;
     }
     if (b.t === 'hr' || !txt) continue;
-    if (onlyLink(b, txt) && !out.link) { out.link = b.r.find((s) => s.u).u; continue; }
+    if (onlyLink(b, txt) && !out.link && (!cur || cur.key !== 'nachrichten')) { out.link = b.r.find((s) => s.u).u; continue; }
     if (inOther) { out.other.push(b); continue; }
     if (!cur) {
       if (!out.headline && (b.r.every((s) => s.b || !s.x.trim()) || !out.lede.length)) out.headline = txt;
       else out.lede.push(txt);
       continue;
     }
-    if (b.t === 'li' || b.t === 'ol' || b.t === 'todo') cur.items.push(entry(b, txt)); else cur.notes.push(entry(b, txt));
+    if (b.t === 'li' || b.t === 'ol' || b.t === 'todo') cur.items.push({ ...entry(b, txt), group: cur.group || '' }); else cur.notes.push(entry(b, txt));
   }
   // Nur ein langer Absatz ohne Fettdruck: das ist die Zusammenfassung, keine Überschrift.
   if (out.headline && !out.lede.length && out.headline.length > 140) { out.lede.push(out.headline); out.headline = ''; }
@@ -161,6 +163,41 @@ function wxIcon(desc) {
   return '☁️';
 }
 
+// „Deutschland · [Titel](Link) · Ein Satz. · Quelle, 19.12.“ → { group, title, url, text, src }
+// Passt eine Zeile nicht in dieses Format (Text vor dem Titel, mehrere Links …), kommt raw: true zurück:
+// Sie wird dann unzerlegt gezeigt, damit nichts verloren geht.
+const NEWS_GROUP = /^(deutschland|welt|region)\s*:?$/i;
+const NEWS_HEAD = /^(deutschland|welt|region)\s*(?::|·)\s*/i;
+const cap = (s) => s[0].toUpperCase() + s.slice(1).toLowerCase();
+export function parseNews(b) {
+  const join = (list) => list.map((s) => s.x).join('').replace(/\s+/g, ' ');
+  const linked = (s) => s.u && SAFE_URL.test(s.u) && s.x.trim();
+  const all = join(b.r).trim();
+  const m = NEWS_HEAD.exec(all);
+  const out = { group: m ? cap(m[1]) : '', title: '', url: '', text: '', src: '', raw: false };
+  const at = b.r.findIndex(linked);
+  let rest;
+  if (at >= 0) {
+    out.url = b.r[at].u;
+    let end = at; // ein Link kann auf mehrere Textstücke verteilt sein (z. B. teils fett)
+    while (end + 1 < b.r.length && b.r[end + 1].u === out.url) end++;
+    const before = join(b.r.slice(0, at)).trim();
+    const after = join(b.r.slice(end + 1));
+    if (before.replace(NEWS_HEAD, '') || b.r.slice(end + 1).some(linked) || (after.trim() && !/^\s*·/.test(after))) return { ...out, raw: true };
+    out.title = join(b.r.slice(at, end + 1)).trim();
+    rest = after;
+  } else {
+    const plainText = m ? all.slice(m[0].length) : all;
+    const cut = plainText.search(/\s·\s/);
+    out.title = cut < 0 ? plainText : plainText.slice(0, cut).trim();
+    rest = cut < 0 ? '' : plainText.slice(cut);
+  }
+  const parts = ` ${rest} `.split(/\s·\s/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length > 1) out.src = parts.pop();
+  out.text = parts.join(' · ');
+  return out.title ? out : { ...out, raw: true };
+}
+
 // ---------- Darstellung ----------
 const catCls = (c) => (c ? ` k-${c}` : '');
 const catSr = (c) => (c ? `<span class="sr"> (${CAT_LABEL[c]})</span>` : '');
@@ -234,6 +271,18 @@ function section(title, small, body) {
   return `<section class="b-abschnitt"><h3>${esc(title)}${small ? ` <small>${esc(small)}</small>` : ''}</h3>${body}</section>`;
 }
 
+// Nachrichten: nach Gruppen, per Tipp auf die Überschrift ein- und ausklappbar
+function newsHtml(sec) {
+  const list = sec.items.map((e) => { const n = parseNews(e.b); return { ...n, e, group: n.group || e.group }; });
+  const groups = ['Deutschland', 'Welt', 'Region', ''].map((g) => [g, list.filter((n) => n.group === g)]).filter(([, l]) => l.length);
+  const body = groups.map(([g, l]) => `${g || groups.length > 1 ? `<div class="b-gruppe">${g || 'Weitere'}</div>` : ''}<div class="b-liste">${l.map((n) => (n.raw ? `<div class="b-item"><div class="b-notiz">${entryHtml(n.e)}</div></div>` : `<div class="b-item"><div>
+    <div class="b-titel">${n.url ? `<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>` : esc(n.title)}</div>
+    ${n.text ? `<div class="b-notiz">${esc(n.text)}</div>` : ''}${n.src ? `<div class="b-quelle">${esc(n.src)}</div>` : ''}</div></div>`)).join('')}</div>`).join('')
+    + listHtml([], sec.notes);
+  if (!body) return '';
+  return `<details class="b-abschnitt b-news" open><summary><h3>Nachrichten${list.length ? ` <small>${list.length} ${list.length === 1 ? 'Meldung' : 'Meldungen'}</small>` : ''}</h3></summary>${body}</details>`;
+}
+
 // Termine aus Punkten UND Absätzen; was kein Termin ist, bleibt als Text
 function splitEvents(sec) {
   const evs = []; const items = []; const notes = [];
@@ -277,6 +326,7 @@ export function briefView(blocks, day, meta = '') {
       <div>${rows}${notes.map((n) => `<div class="b-notiz">${entryHtml(n)}</div>`).join('')}</div></div>` : '';
     h += section('Morgen', '', body);
   }
+  if (s.nachrichten) h += newsHtml(s.nachrichten);
   if (p.other.length) h += `<div class="brief-text">${briefBody(p.other)}</div>`;
   if (!Object.keys(s).length && !p.headline && !p.lede.length && !p.other.length) h = `<div class="brief-text">${briefBody(blocks)}</div>`;
   const link = p.link ? `<a href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">Volle Version öffnen</a>` : '';

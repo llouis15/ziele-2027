@@ -41,7 +41,6 @@ export function clean(d) {
     sleeps: arr(d.sleeps, 25).filter((s) => idOf(s.id) && iso(s.end)).map((s) => ({
       id: idOf(s.id), day: dayOf(s.end, s.tz), nap: s.nap === true, state: str(s.state, 20),
       perf: scored(s) ? num(s.perf, 0, 100) : null, asleep: scored(s) ? num(s.asleep, 1, 86_400_000) : null,
-      need: scored(s) ? num(s.need, 1, 86_400_000) : null, deep: scored(s) ? num(s.deep, 1, 86_400_000) : null,
     })),
     // Ein WHOOP-Tag beginnt mit dem Einschlafen; ohne Erholungswert zählt er zum Tag, der 8 Stunden später läuft
     cycles: arr(d.cycles, 25).filter((c) => iso(c.start)).map((c) => ({
@@ -59,7 +58,7 @@ export function clean(d) {
 
 // Was gilt für heute? status: 'da' | 'wartet' (WHOOP rechnet noch) | 'fehlt' (nichts erfasst oder nicht messbar)
 export function todayView(data, t, hour) {
-  const none = { status: 'fehlt', recovery: null, hrv: null, rhr: null, sleep: null, asleep: null, need: null, deep: null, strain: null };
+  const none = { status: 'fehlt', recovery: null, hrv: null, rhr: null, sleep: null, asleep: null, strain: null };
   if (!data) return none;
   const sleep = data.sleeps.filter((s) => !s.nap && s.day === t).sort((a, b) => (b.asleep || 0) - (a.asleep || 0))[0];
   if (!sleep) return { ...none, status: hour >= 3 && hour < 13 ? 'wartet' : 'fehlt' };
@@ -69,7 +68,7 @@ export function todayView(data, t, hour) {
   return {
     status: waiting ? 'wartet' : any ? 'da' : 'fehlt',
     recovery: rec ? rec.score : null, hrv: rec ? rec.hrv : null, rhr: rec ? rec.rhr : null,
-    sleep: sleep.perf, asleep: sleep.asleep, need: sleep.need, deep: sleep.deep, strain: data.strain,
+    sleep: sleep.perf, asleep: sleep.asleep, strain: data.strain,
   };
 }
 

@@ -290,9 +290,13 @@ export function markByWorkout(state, s) {
   upsert(state, 'trainingLog', s.logId, { status: 'erledigt', label: s.label, auto: true, ...(s.run ? { run: true } : {}) }).updatedAt = 0;
   return true;
 }
-// Gestrichene Kalender-Trainings eines Tages, deren Termin es noch gibt (zum Zurückholen)
+// Gestrichene Trainings eines Tages zum Zurückholen: aus dem Wochenplan oder aus dem Kalender (solange es den Termin noch gibt)
 export function struckSessions(state, day) {
-  if (!calendarStart(state)) return [];
+  const since = calendarStart(state);
+  if (!since || day < since) {
+    return list(state, 'trainingPlan').filter((p) => p.weekday === weekday(day) && startOf(p.validFrom) <= day && !(p.validTo && p.validTo < day))
+      .map((p) => ({ id: `${p.id}|${day}`, label: p.label })).filter((x) => (get(state, 'trainingLog', x.id) || {}).status === 'gestrichen');
+  }
   return (calendarLogs(state).get(day) || []).filter((l) => l.status === 'gestrichen' && (calendar[day] || []).some((e) => e.key === l.id));
 }
 export function restoreSession(state, logId) { upsert(state, 'trainingLog', logId, { status: 'offen' }); }
@@ -467,7 +471,8 @@ export function recurringForDay(state, day) {
     const g = getGoal(state, r.goalId);
     const occ = occurrences(r, g && g.quarters).find((o) => o.opens <= day && day <= o.closes);
     if (!occ) continue;
-    out.push({ r, occ, status: recurringStatus(state, r.id, occ.period), overdue: occ.opens < day });
+    const log = get(state, 'recurringLog', `${r.id}|${occ.period}`);
+    out.push({ r, occ, status: log ? log.status : 'offen', overdue: occ.opens < day, on: log ? log.day : '' });
   }
   return out;
 }

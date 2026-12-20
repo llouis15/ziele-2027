@@ -404,6 +404,52 @@ ok(S.heatLevel(0) === 0 && S.heatLevel(1) === 1 && S.heatLevel(3) === 3 && S.hea
   ok(overlap === 0, `Brief: keine überdeckten Termine (Zufallstest, ${overlap} Treffer)`);
   const roh = B.briefView([P('Nur ein Satz'), L('irgendwas')], '2026-12-12');
   ok(roh.includes('irgendwas'), 'Brief-Optik: unstrukturierter Text geht nicht verloren');
+
+  // Nachrichten
+  const N = (...r) => ({ t: 'li', r: r.map(([x, u]) => ({ x, u: u || '' })) });
+  const n1 = B.parseNews(N(['Deutschland · '], ['Neue Bahnstrecke', 'https://example.com/a'], [' · Züge fahren ab Juli. · Zeitung, 16.06.']));
+  ok(n1.group === 'Deutschland' && n1.title === 'Neue Bahnstrecke' && n1.url === 'https://example.com/a' && n1.text === 'Züge fahren ab Juli.' && n1.src === 'Zeitung, 16.06.', 'Nachrichten: Meldung zerlegt');
+  const n2 = B.parseNews(N(['Welt · Titel ohne Link · Ein Satz. · Quelle, 1.1.']));
+  ok(n2.group === 'Welt' && n2.title === 'Titel ohne Link' && n2.text === 'Ein Satz.' && n2.src === 'Quelle, 1.1.' && !n2.url, 'Nachrichten: auch ohne Link');
+  const NU = (...r) => B.briefView([H('Nachrichten'), N(...r)], '2026-12-12');
+  for (const [name, html, parts] of [
+    ['Quelle statt Titel verlinkt', NU(['Deutschland · Titel X · Satz Y. · '], ['Zeitung', 'https://example.com/q'], [', 19.12.']), ['Titel X', 'Satz Y.', 'Zeitung', '19.12.', 'Deutschland']],
+    ['Gruppe mit Doppelpunkt', NU(['Welt: Titel X · Satz Y. · Quelle']), ['>Welt<', '>Titel X<', '>Satz Y.<', '>Quelle<']],
+    ['Titel beginnt wie eine Gruppe', NU(['Deutschland gewinnt das Spiel · Satz Y. · Quelle']), ['>Deutschland gewinnt das Spiel<', '>Satz Y.<']],
+    ['Link im Satz', NU(['Welt · Titel X · Satz mit '], ['Link', 'https://example.com/l'], [' Ende. · Quelle']), ['Titel X', 'Satz mit', 'Link', 'Ende.', 'Quelle']],
+    ['Text vor dem Titel', NU(['Region Nord · '], ['T', 'https://example.com/t'], [' · Satz']), ['Region Nord', '>T<', 'Satz']],
+    ['zweiter Link', NU(['T', 'https://example.com/1'], [' · Satz · '], ['Q', 'https://example.com/2']), ['example.com/1', 'example.com/2', 'Satz']],
+  ]) ok(parts.every((x) => html.includes(x)), `Nachrichten: nichts verloren (${name})`);
+  const sub = B.briefView([H('Nachrichten'), H('Deutschland'), N(['A', 'https://example.com/a'], [' · S · Q']), P('Welt'), N(['Nur Titel', 'https://example.com/b'])], '2026-12-12');
+  ok(sub.includes('2 Meldungen') && /Deutschland<[\s\S]*>A<[\s\S]*>Welt<[\s\S]*Nur Titel/.test(sub) && !sub.includes('Volle Version'), 'Nachrichten: Gruppen als Zwischenüberschrift');
+  const n3 = B.parseNews(N(['Titel mit · Punkt', 'https://example.com/b'], [' · Satz mit · Punkt. · Quelle']));
+  ok(n3.group === '' && n3.title === 'Titel mit · Punkt' && n3.text === 'Satz mit · Punkt.' && n3.src === 'Quelle', 'Nachrichten: Trennpunkt im Text, Gruppe fehlt');
+  ok(B.parseNews(N(['Weltcup startet · Satz. · Q'])).group === '' && B.parseNews(N(['Region: '], ['T', 'https://example.com/c'])).group === 'Region', 'Nachrichten: Gruppe nur als ganzes Wort');
+  const news = B.briefView([H('Nachrichten'), N(['Welt · '], ['W1', 'https://example.com/w'], [' · <img src=x> · Q']), N(['Deutschland · '], ['D1', 'javascript:alert(1)'], [' · Satz · Q']), N(['Nur Link', 'https://example.com/z'])], '2026-12-12');
+  ok(news.includes('3 Meldungen') && news.indexOf('D1') < news.indexOf('W1') && !news.includes('javascript:') && !news.includes('<img') && news.includes('Nur Link') && !news.includes('Volle Version'), 'Nachrichten: Reihenfolge, sichere Links, nichts verloren');
+  ok(!B.briefView([H('Nachrichten'), H('Morgen'), L('10:00–11:00 · A')], '2026-12-12').includes('b-news'), 'Nachrichten: leerer Abschnitt fehlt');
+}
+
+// ---- Durch die Tage blättern ----
+{
+  const V = await import('../views.js');
+  D.setProbe(false);
+  const t = '2027-03-10';
+  const head = (day) => V.header({ state: emptyState(), t, day, tab: 'dashboard', sync: { text: 'Sync', kind: '' }, hasData: true, brief: { edited: '2027-03-10T06:17:00', blocks: [{ t: 'p', r: [{ x: 'a' }] }] } });
+  const off = (h, name) => new RegExp(`aria-label="${name}, gezeigt: [^"]*" disabled`).test(h);
+  const now = head(t); const gestern = head('2027-03-09'); const start = head('2027-01-01');
+  ok(now.includes('>Heute</h1>') && off(now, 'Einen Tag vor') && !off(now, 'Einen Tag zurück') && now.includes('data-a="brief"') && !now.includes('day-today'), 'Blättern: heute, vorwärts gesperrt');
+  ok(gestern.includes('>9. März</h1>') && gestern.includes('Dienstag · gestern') && !off(gestern, 'Einen Tag vor') && gestern.includes('day-today') && !gestern.includes('data-a="brief"'), 'Blättern: früherer Tag zeigt das Datum');
+  ok(off(start, 'Einen Tag zurück') && start.includes('vor 68 Tagen'), 'Blättern: endet am ersten Tag');
+  const st = emptyState();
+  M.addPlanEntry(st, 2, 'Gym', '2027-01-01');
+  const s0 = M.sessionsForDay(st, '2027-03-09')[0];
+  if (s0) M.cancelSession(st, s0);
+  const weg = M.struckSessions(st, '2027-03-09');
+  ok(s0 && weg.length === 1 && M.sessionsForDay(st, '2027-03-09').length === 0 && M.struckSessions(st, '2027-03-10').length === 0, 'Wochenplan: gestrichenes Training lässt sich zurückholen');
+  M.restoreSession(st, weg[0].id);
+  ok(M.sessionsForDay(st, '2027-03-09').length === 1 && !M.struckSessions(st, '2027-03-09').length, 'Wochenplan: zurückgeholt');
+  ok(V.moveFrom('2027-02-01', t) === '2027-02-01' && V.moveFrom('2027-03-12', t) === '2027-03-09' && V.moveFrom('2027-01-01', '2027-01-01') === '2027-01-01', 'Verschieben: frühester Tag');
 }
 
 // ---- Demo-Modus ----

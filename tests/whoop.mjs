@@ -86,7 +86,6 @@ export async function runWhoopTests(ok) {
   const T = '2027-06-16';
   const v = W.todayView(d, T, 9);
   ok(v.status === 'da' && v.recovery === 71 && v.sleep === 84 && v.asleep === 2.4e7 && v.strain === 8.2, 'WHOOP: Werte für heute');
-  ok(v.need === 28e6 && v.deep === 14e6, 'WHOOP: Schlafbedarf und Tief-/REM-Schlaf');
   const wk = W.weekView(d, T);
   ok(wk.length === 7 && wk[6].day === T && wk[6].recovery === 71 && wk[6].asleep === 2.4e7 && wk[6].strain === 8.2 && wk[5].recovery === null && wk[5].strain === null, 'WHOOP: Wochenverlauf ordnet dem richtigen Tag zu');
   const late = W.clean({ ...raw, cycles: [{ id: 5, start: '2027-06-14T23:30:00Z', tz: '+02:00', state: 'SCORED', strain: 4 }], recoveries: [] });
