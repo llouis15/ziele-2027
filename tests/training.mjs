@@ -13,22 +13,55 @@ const ms = (day, time) => new Date(`${day}T${time}:00`).getTime();
 export function runTrainingTests(ok) {
   // ---- Google-Skript ----
   const signed = (b) => [...b].map((x) => (x > 127 ? x - 256 : x));
-  const ev = (id, title, day, from, to, about = '', all = false) => ({ getId: () => id, getTitle: () => title, getDescription: () => about, isAllDayEvent: () => all, getStartTime: () => new Date(ms(day, from)), getEndTime: () => new Date(ms(day, to)) });
+  const ev = (id, title, day, from, to, about = '', all = false) => ({ getId: () => id, getTitle: () => title, getDescription: () => about, isAllDayEvent: () => all, getStartTime: () => new Date(ms(day, from)), getEndTime: () => new Date(ms(day, to)), getAllDayStartDate: () => new Date(`${day}T00:00:00`) });
   let cals = [{ getEvents: () => [ev('a@x', 'Kraft A', '2027-03-01', '17:30', '18:30'), ev('b@x', 'Dauerlauf', '2027-03-02', '09:00', '10:00', 'Optional '), ev('c@x', 'TEAM X - TEAM Y', '2027-03-06', '16:00', '18:00', 'Handball Liga'), ev('d@x', 'Urlaub', '2027-03-03', '00:00', '23:00', '', true)] }];
+  let runna = [];
   let asked = ''; let allowed = true; const logs = []; const props = {};
   const env = vm.createContext({
     BigInt, Date, JSON, console: { log: (x) => logs.push(x) },
-    CalendarApp: { getCalendarsByName: (n) => { asked = n; if (!allowed) throw new Error('Keine Berechtigung'); return cals; } },
+    CalendarApp: { getCalendarsByName: (n) => { asked += `${n};`; if (!allowed) throw new Error('Keine Berechtigung'); return n === 'Runna' ? runna : cals; } },
+    Session: { getScriptTimeZone: () => 'Europe/Berlin' },
     ScriptApp: { getProjectTriggers: () => [{ getHandlerFunction: () => 'morgens' }] },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
-    Utilities: { DigestAlgorithm: { SHA_256: 1 }, newBlob: (t) => ({ getBytes: () => signed(Buffer.from(t)) }), computeDigest: (_, v) => signed(createHash('sha256').update(Buffer.from(v.map((b) => b & 255))).digest()) },
+    Utilities: { DigestAlgorithm: { SHA_256: 1 }, newBlob: (t) => ({ getBytes: () => signed(Buffer.from(t)) }), formatDate: (d) => D.dayKey(d), computeDigest: (_, v) => signed(createHash('sha256').update(Buffer.from(v.map((b) => b & 255))).digest()) },
   });
   const code = readFileSync(new URL('../notion-bruecke/Code.gs', import.meta.url), 'utf8');
   vm.runInContext(code, env);
   ok(/^function (\w+)/m.exec(code)[1] === 'einrichten', 'Kalender: „einrichten“ ist die erste Funktion im Skript');
-  const got = env.trainings_().events;
-  ok(asked === 'Sport' && got.length === 3 && got[1].o && got[2].h && !got[0].o && !got[0].h && new Set(got.map((x) => x.i)).size === 3, 'Kalender: Termine ohne ganztägige, optional und Handball erkannt');
+  const got = env.trainings_(2).events;
+  ok(asked === 'Sport;Runna;' && got.length === 3 && got[1].o && got[2].h && !got[0].o && !got[0].h && new Set(got.map((x) => x.i)).size === 3, 'Kalender: Termine ohne ganztägige, optional und Handball erkannt');
   ok(!JSON.stringify(got).includes('Liga') && !JSON.stringify(got).includes('@x'), 'Kalender: Beschreibung und echte Kennung bleiben im Skript');
+  const plan = (id, title, day, all) => ev(id, title, day, '09:00', '09:40', 'Ansicht: https://example.com/workout?dayId=1', all);
+  const ran = (id, day, from, to) => ev(id, '🏃 Lauf am Morgen', day, from, to, 'Ansicht: https://example.com/activities?activityId=1');
+  runna = [{ getEvents: () => [plan('r1', '🏃 5 km Dauerlauf - 5 km', '2027-03-01'), plan('r2', '🏃 Tempo', '2027-03-03', true), ran('r3', '2027-03-01', '09:10', '09:50'), ran('r4', '2027-03-04', '10:00', '10:50'), ran('r5', '2027-03-04', '13:00', '13:01')] }];
+  const both = C.byDay(C.clean(env.trainings_(2).events));
+  const labels = (st, day) => M.sessionsForDay(st, day).map((x) => `${x.label}${x.optional ? '?' : ''}${x.done ? '!' : ''}`).join();
+  const R = emptyState();
+  M.setSettings(R, { calOn: true, calSince: '2027-02-25' });
+  M.setCalendar(both);
+  D.setProbe(false);
+  ok(labels(R, '2027-03-01') === '5 km Dauerlauf,Kraft A', 'Runna: geplanter Lauf erscheint, der gelaufene daneben nicht doppelt');
+  ok(labels(R, '2027-03-03') === 'Tempo' && M.sessionsForDay(R, '2027-03-03')[0].from === null && M.sessionsForDay(R, '2027-03-03')[0].run, 'Runna: ganztägiger Lauf erscheint am richtigen Tag ohne Uhrzeit');
+  ok(labels(R, '2027-03-04') === 'Lauf am Morgen?', 'Runna: ungeplanter Lauf ist freiwillig, Fehlstart fällt weg');
+  const rw = (day, from, to) => ({ id: day, sport: 'running', day, from: ms(day, from), to: ms(day, to), min: (ms(day, to) - ms(day, from)) / 60_000 });
+  ok(C.matchDone(R, [rw('2027-03-01', '09:10', '09:50'), rw('2027-03-03', '18:00', '18:40'), rw('2027-03-04', '10:00', '10:50')], '2027-03-04') === 3 && labels(R, '2027-03-01') === '5 km Dauerlauf!,Kraft A' && labels(R, '2027-03-03') === 'Tempo!' && labels(R, '2027-03-04') === 'Lauf am Morgen?!', 'Runna: WHOOP hakt geplante und ungeplante Läufe je einmal ab');
+  ok(C.clean([{ i: '1'.repeat(16), t: '🏃 400-m-Wiederholungen - 4,5 km', s: 1, e: 2, d: '2027-03-05' }])[0].label === '400-m-Wiederholungen · 4,5 km', 'Runna: Titel aufgeräumt');
+  ok(env.trainings_().events.length === 3, 'Runna: ältere App-Version bekommt nur den ersten Kalender');
+  // geplanter Termin verschwindet nach dem Lauf, übrig bleibt der gelaufene
+  const DAY = '2027-03-03';
+  const one = [rw(DAY, '09:10', '09:50')];
+  const tempo = { i: 'a'.repeat(16), t: '🏃 Tempo', s: ms(DAY, '09:00'), e: ms(DAY, '09:40'), o: false, h: false };
+  const past = { i: 'b'.repeat(16), t: '🏃 Lauf am Morgen', s: ms(DAY, '09:10'), e: ms(DAY, '09:50'), o: false, h: false, p: true };
+  const fresh1 = () => { const st = emptyState(); M.setSettings(st, { calOn: true, calSince: '2027-02-25' }); return st; };
+  const show = (list) => M.setCalendar(C.byDay(C.clean(list)));
+  let q = fresh1();
+  show([tempo]); C.matchDone(q, one, DAY); show([past]);
+  ok(C.matchDone(q, one, DAY) === 0 && labels(q, DAY) === 'Tempo!' && validateState(q) === null, 'Runna: verschwindet der geplante Termin, zählt der Lauf nicht doppelt');
+  q = fresh1();
+  show([past]); C.matchDone(q, one, DAY); show([past, tempo]);
+  ok(C.matchDone(q, one, DAY) === 0 && labels(q, DAY) === 'Tempo!', 'Runna: kommt der geplante Termin später dazu, übernimmt er den Haken');
+  ok(!C.clean([{ ...tempo, t: 'Handball Runde 2' }])[0].run && C.kindOf('Runde') === '', 'Kalender: „Runde“ ist kein Lauf');
+  M.setCalendar(null); runna = [];
   env.einrichten();
   ok(logs.join().includes('3 Trainings gefunden') && logs.at(-1) === 'Fertig.', 'Kalender: einrichten meldet das Ergebnis');
   allowed = false; logs.length = 0; env.einrichten();

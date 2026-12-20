@@ -113,8 +113,8 @@ export function merge(local, remote, lastSyncAt = 0) {
       const eb = b[id];
       if (!ea) { target[id] = eb; continue; }
       if (!eb) { target[id] = ea; continue; }
-      // Gleich alte automatische Trainingshaken: auf allen Geräten dieselbe Fassung behalten
-      const tie = name === 'trainingLog' && ea.updatedAt === eb.updatedAt && content(ea) < content(eb);
+      // Gleich alte automatische Einträge (Trainingshaken, Läufe): auf allen Geräten dieselbe Fassung behalten
+      const tie = (name === 'trainingLog' || name === 'amountLog') && ea.updatedAt === eb.updatedAt && content(ea) < content(eb);
       const winner = ea.updatedAt >= eb.updatedAt && !tie ? ea : eb;
       const loser = winner === ea ? eb : ea;
       target[id] = winner;

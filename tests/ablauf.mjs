@@ -29,6 +29,7 @@ const CASES = [
   ['kalt-gescheitert', 'Anmeldung nötig: Wunsch bleibt, Hinweis erscheint', (r) => !r[0].offen && r[0].wunsch && /mit Google verbinden/.test(r[0].toast)],
   ['kalender-veraltet', 'Kalender veraltet: nur der aktuelle Termin bekommt den Haken', (r) => r[0].haken.join() === 'Handball' && r[0].laden === 1 && r[0].schreiben <= 2],
   ['kalender-neu', 'Kalender schaltet sich ein und WHOOP hakt ab, ohne Dauer-Sync', (r) => r[0].an && r[0].haken.join() === 'Handball' && r[0].schreiben <= 2],
+  ['kalender-neu-lauf', 'Lauf aus WHOOP wird einmal übernommen, ohne Dauer-Sync', (r) => r[0].km.join() === '8' && r[0].schreiben <= 2],
   ['kalender-neu-altesskript', 'altes Skript: Kalender bleibt aus, nichts geht kaputt', (r) => !r[0].an && r[0].haken.length === 0 && r[0].laden === 1],
 ];
 

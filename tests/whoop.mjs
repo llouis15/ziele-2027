@@ -113,8 +113,26 @@ export async function runWhoopTests(ok) {
   ok(W.runSuggestions(d, [{ day: '2027-06-15', amount: 6 }], opt).length === 0, 'WHOOP: von Hand eingetragener Lauf wird nicht doppelt vorgeschlagen');
   ok(W.runSuggestions(d, [{ day: '2027-06-15', amount: 3 }], opt).length === 1, 'WHOOP: zweiter Lauf am Tag bleibt Vorschlag');
   ok(W.runSuggestions(d, [], { ...opt, hidden: ['w1'] }).length === 0, 'WHOOP: ausgeblendeter Lauf bleibt weg');
-  const two = { ...d, workouts: [{ ...d.workouts[0], id: 'w2', km: null }, d.workouts[0]] };
+  const two = { ...d, workouts: [{ ...d.workouts[0], id: 'w2', km: null, from: d.workouts[0].from + 4 * 36e5, to: d.workouts[0].to + 4 * 36e5 }, d.workouts[0]] };
   ok(W.runSuggestions(two, [{ day: '2027-06-15', amount: 6 }], opt).map((w) => w.id).join() === 'w2', 'WHOOP: Lauf mit Strecke wird zuerst zugeordnet');
+  // automatisch übernehmen
+  const no = () => false;
+  const run = d.workouts[0];
+  const auto = (list, entries = [], known = no) => W.autoRuns({ ...d, workouts: list }, entries, opt, known).map((w) => w.id).join();
+  ok(auto([run]) === 'w1' && auto([{ ...run, km: null }]) === '' && auto([{ ...run, km: 0.3 }]) === '', 'WHOOP: Lauf mit Strecke wird automatisch übernommen, unklare nicht');
+  ok(auto([run], [{ day: '2027-06-15', amount: 3 }]) === '' && auto([run], [], () => true) === '', 'WHOOP: nicht neben Einträgen von Hand und nicht nach dem Löschen');
+  const twin = { ...run, id: 'w9', km: 6.3, from: run.from + 60_000 };
+  ok(auto([run, twin]) === 'w1' && auto([run, twin], [{ day: '2027-06-15', amount: 6.21, run: 'w1' }]) === '' && auto([twin], [{ day: '2027-06-15', amount: 6.21, run: 'w1' }]) === '', 'WHOOP: derselbe Lauf über Strava zählt nicht doppelt');
+  ok(auto([{ ...twin, km: 7.2 }], [{ day: '2027-06-15', amount: 6, run: 'w1' }]) === '', 'WHOOP: neue Kennung mit anderer Strecke wird nicht dazugezählt');
+  ok(auto([twin, run], [], (id) => id === 'w1') === '', 'WHOOP: nach dem Löschen kommt auch die zweite Aufzeichnung nicht zurück');
+  ok(W.runSuggestions({ ...d, workouts: [{ ...run, km: null, min: 1 }] }, [], opt).length === 0, 'WHOOP: Fehlstart wird nicht vorgeschlagen');
+  const x = emptyState(); const y = emptyState();
+  M.addRun(x, 'g', run); M.addRun(y, 'g', { ...run, km: 6.3 });
+  ok(merge(x, y).state.collections.amountLog['run|w1'].amount === merge(y, x).state.collections.amountLog['run|w1'].amount && merge(x, y).conflicts.length === 0, 'WHOOP: zwei Geräte behalten denselben Wert');
+  M.deleteAmount(y, 'run|w1');
+  ok(merge(x, y).state.collections.amountLog['run|w1'].deleted && M.runKnown(y, 'w1') && validateState(y) === null, 'WHOOP: gelöschter Lauf kommt nicht zurück');
+  M.skipRun(x, 'w7');
+  ok(M.runKnown(x, 'w7') && M.amountEntries(x, 'g').length === 1 && validateState(x) === null, 'WHOOP: ausgeblendeter Lauf wird für alle Geräte gemerkt');
   // gleicher Lauf auf zwei Geräten übernommen → zählt einmal
   const a = emptyState(); const b = emptyState();
   M.addAmount(a, 'g', '2027-06-15', 6.21, 'w1'); M.addAmount(b, 'g', '2027-06-15', 6.21, 'w1');

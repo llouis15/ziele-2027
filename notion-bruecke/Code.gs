@@ -8,7 +8,7 @@
  *   ALLOWED_EMAIL  = das eigene Google-Konto
  *   DATABASE_ID    = ID der Notion-Datenbank „Aufgaben“ (32 Zeichen aus dem Datenbank-Link)
  *   BRIEF_PAGE_ID  = (optional) ID der Notion-Seite, auf die der Morning Brief jeden Morgen geschrieben wird
- *   SPORT_KALENDER = (optional) Name des Kalenders mit den Trainings, sonst „Sport“. Er wird nur gelesen.
+ *   SPORT_KALENDER = (optional) Namen der Kalender mit den Trainings, mit Komma getrennt, sonst „Sport, Runna“. Sie werden nur gelesen.
  *   WHOOP_CLIENT_ID, WHOOP_CLIENT_SECRET = (optional) aus developer-dashboard.whoop.com (nur hier, nirgends sonst)
  *   WHOOP_TOKENS   = legt das Skript nach dem Verbinden selbst an, nicht anfassen
  *   PUSH_KEY, PUSH_SUBS, PUSH_TIMER, PUSH_SENT, ZEITKONTO = legt das Skript selbst an, nicht anfassen
@@ -30,7 +30,7 @@ function einrichten() {
   if (!there) ScriptApp.newTrigger('morgens').timeBased().everyMinutes(15).create();
   PropertiesService.getScriptProperties().setProperty('PUSH_TIMER', '1');
   console.log('1. Zeitplan für die Benachrichtigung: angelegt.');
-  try { console.log('2. Kalender: ' + trainings_().events.length + ' Trainings gefunden.'); } catch (err) { console.log('2. Kalender: ' + err.message); }
+  try { const k = trainings_(2); console.log('2. Kalender: ' + k.events.length + ' Trainings gefunden (' + k.found + ').'); } catch (err) { console.log('2. Kalender: ' + err.message); }
   console.log('Fertig.');
 }
 
@@ -43,7 +43,7 @@ function doPost(e) {
     if (req.action === 'list') out = listTasks_(today);
     else if (req.action === 'done') out = setDone_(req.id, today, false);
     else if (req.action === 'undo') out = setDone_(req.id, today, true, req.prev);
-    else if (req.action === 'training') out = trainings_();
+    else if (req.action === 'training') out = trainings_(req.v);
     else if (req.action === 'whoop') out = whoopData_();
     else if (req.action === 'whoop-connect') out = whoopConnect_(req.self);
     else if (req.action === 'whoop-disconnect') out = whoopDisconnect_();
@@ -417,23 +417,40 @@ function whoopDisconnect_() {
 }
 
 // ---------- Trainings aus dem Google-Kalender (nur lesen) ----------
-function trainings_() {
-  const name = (PropertiesService.getScriptProperties().getProperty('SPORT_KALENDER') || 'Sport').trim();
-  let cals;
-  try { cals = CalendarApp.getCalendarsByName(name); } catch (err) {
-    throw new Error('Das Skript kann den Kalender nicht lesen. Bitte dort einmal die Funktion „einrichten“ ausführen und den Zugriff erlauben. (Google: ' + String((err && err.message) || err).slice(0, 120) + ')');
-  }
-  if (!cals.length) throw new Error('Kein Kalender mit dem Namen „' + name + '“ gefunden.');
-  const events = cals[0].getEvents(new Date('2026-12-01T00:00:00+01:00'), new Date('2028-01-01T00:00:00+01:00'));
-  return {
-    ok: true,
-    events: events.filter(function (e) { return !e.isAllDayEvent(); }).map(function (e) {
+// v: Die App kennt ab Version 2 mehrere Kalender. Ältere bekommen nur den ersten, sonst zählten sie Läufe falsch.
+function trainings_(v) {
+  const names = (PropertiesService.getScriptProperties().getProperty('SPORT_KALENDER') || 'Sport, Runna').split(',').map(function (n) { return n.trim(); }).filter(String).slice(0, v >= 2 ? 10 : 1);
+  const events = [];
+  const found = [];
+  names.forEach(function (name, n) {
+    let cals;
+    try { cals = CalendarApp.getCalendarsByName(name); } catch (err) {
+      throw new Error('Das Skript kann den Kalender nicht lesen. Bitte dort einmal die Funktion „einrichten“ ausführen und den Zugriff erlauben. (Google: ' + String((err && err.message) || err).slice(0, 120) + ')');
+    }
+    if (!cals.length) {
+      if (n === 0) throw new Error('Kein Kalender mit dem Namen „' + name + '“ gefunden.');
+      return; // weitere Kalender sind freiwillig
+    }
+    const list = trainingsIn_(cals[0], /runna/i.test(name));
+    found.push(name + ': ' + list.length);
+    list.forEach(function (x) { events.push(x); });
+  });
+  return { ok: true, events: events, found: found.join(', ') };
+}
+
+// Runna legt Läufe ohne Uhrzeit ganztägig an und trägt zusätzlich ein, was schon gelaufen ist (p)
+function trainingsIn_(cal, runna) {
+  return cal.getEvents(new Date('2026-12-01T00:00:00+01:00'), new Date('2028-01-01T00:00:00+01:00'))
+    .filter(function (e) { return runna || !e.isAllDayEvent(); })
+    .map(function (e) {
       const title = e.getTitle() || '';
       const about = title + ' ' + (e.getDescription() || '');
       const id = hex_(int_(sha_(Utilities.newBlob(e.getId()).getBytes()).slice(0, 8))).slice(-16);
-      return { i: id, t: title.slice(0, 100), s: e.getStartTime().getTime(), e: e.getEndTime().getTime(), o: /\boptional/i.test(about), h: /handball/i.test(about) };
-    }),
-  };
+      const out = { i: id, t: title.slice(0, 100), s: e.getStartTime().getTime(), e: e.getEndTime().getTime(), o: /\boptional/i.test(about), h: /handball/i.test(about) };
+      if (e.isAllDayEvent()) out.d = Utilities.formatDate(e.getAllDayStartDate(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+      if (runna && /activityId=/.test(about)) out.p = true;
+      return out;
+    });
 }
 
 // ---------- Benachrichtigung zum Morning Brief ----------

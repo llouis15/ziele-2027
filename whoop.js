@@ -149,19 +149,37 @@ export async function disconnect(url, token) {
 const RUN_RE = /run|jog|lauf/i;
 export function isRun(w) { return RUN_RE.test(w.sport); }
 
+// Derselbe Lauf kann doppelt ankommen, z. B. von WHOOP erkannt und über Strava importiert
+function sameRun(a, b) {
+  return Math.min(a.to, b.to) - Math.max(a.from, b.from) >= Math.min(a.to - a.from, b.to - b.from) / 2;
+}
+
 // Läufe der letzten 7 Tage, die noch nicht eingetragen sind. entries: Mengen-Einträge des km-Ziels.
 // Als eingetragen gilt: schon übernommen (run = Trainings-ID) oder am selben Tag von Hand mit ähnlicher Strecke.
 export function runSuggestions(data, entries, { from, to, hidden = [] }) {
   if (!data) return [];
-  const byHand = entries.filter((e) => !e.run).map((e) => ({ day: e.day, km: e.amount }));
+  const runs = data.workouts.filter((w) => isRun(w) && (w.km != null || w.min >= 10)); // kurze Fehlstarts weglassen
+  // Einträge, deren Training WHOOP nicht mehr kennt, zählen wie von Hand eingetragen (neue Kennung für denselben Lauf)
+  const byHand = entries.filter((e) => !e.run || !runs.some((w) => w.id === e.run)).map((e) => ({ day: e.day, km: e.amount }));
+  const seen = runs.filter((w) => hidden.includes(w.id) || entries.some((e) => e.run === w.id));
   // Läufe mit Strecke zuerst zuordnen, sonst verbraucht ein Lauf ohne Strecke den passenden Eintrag
-  const order = [...data.workouts].sort((a, b) => (a.km == null) - (b.km == null));
+  const order = [...runs].sort((a, b) => (a.km == null) - (b.km == null));
   return order.filter((w) => {
-    if (!isRun(w) || w.day < from || w.day > to || hidden.includes(w.id) || entries.some((e) => e.run === w.id)) return false;
+    if (w.day < from || w.day > to || seen.some((x) => x === w || sameRun(x, w))) return false;
+    seen.push(w);
     const i = byHand.findIndex((e) => e.day === w.day && (w.km == null || Math.abs(e.km - w.km) <= Math.max(0.5, w.km * 0.1)));
     if (i >= 0) { byHand.splice(i, 1); return false; }
     return true;
   }).sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
+}
+
+// Läufe, die ohne Nachfrage eingetragen werden. Alles Unklare bleibt ein Vorschlag: ohne Strecke, sehr kurz,
+// schon einmal gelöscht (known) oder ein Tag mit Kilometern, die zu keinem Lauf von WHOOP gehören.
+export function autoRuns(data, entries, opt, known) {
+  if (!data) return [];
+  const ids = data.workouts.map((w) => w.id);
+  return runSuggestions(data, entries, { ...opt, hidden: [...opt.hidden || [], ...ids.filter(known)] })
+    .filter((w) => w.km != null && w.km >= 0.5 && !entries.some((e) => e.day === w.day && !ids.includes(e.run)));
 }
 
 const SPORTS = {

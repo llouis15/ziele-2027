@@ -140,7 +140,7 @@ function tiles(ctx, day) {
   sessions.forEach((s, i) => {
     h += `<div class="kachel-wrap ${s.done ? 'erledigt' : ''}">
       <button type="button" class="kachel ${s.done ? 'erledigt' : ''}" data-a="session" data-day="${day}" data-i="${i}" aria-pressed="${s.done}">
-        ${icon(s.ball ? 'Handball' : s.label, ICON_GYM)}
+        ${icon(s.ball ? 'Handball' : s.run ? 'Lauf' : s.label, ICON_GYM)}
         <span><span class="k-titel">${esc(s.label)}</span>
         <span class="k-sub">${s.auto && s.done ? 'von WHOOP erkannt' : `${s.optional ? 'optional' : 'Training'}${s.from ? ` · ${clock(s.from)}` : ''}${s.movedFrom ? ' · verschoben' : ''}`}</span></span>
         <span class="k-haken" aria-hidden="true">${s.done ? '✓' : ''}</span></button>
@@ -458,11 +458,14 @@ function whoopRings(ctx) {
     ${runs ? `<button type="button" class="link klein whoop-text" data-tab="sport">${runs === 1 ? '1 Lauf' : `${runs} Läufe`} zum Übernehmen ›</button>` : ''}</div>`;
 }
 
+export function runRange(t, hidden) {
+  const from = D.addDays(t, -7);
+  return { from: from < D.yearStart() ? D.yearStart() : from, to: t, hidden };
+}
 function openRuns(ctx) {
   const g = M.runGoal(ctx.state);
   if (!g || !ctx.whoop.on || !ctx.whoop.data) return [];
-  const from = D.addDays(ctx.t, -7);
-  return runSuggestions(ctx.whoop.data, M.amountEntries(ctx.state, g.id), { from: from < D.yearStart() ? D.yearStart() : from, to: ctx.t, hidden: ctx.whoop.hidden });
+  return runSuggestions(ctx.whoop.data, M.amountEntries(ctx.state, g.id), runRange(ctx.t, ctx.whoop.hidden));
 }
 
 function whoopCard(ctx) {
@@ -829,10 +832,10 @@ export function goalDialog(ctx, goalId) {
     const wdOpts = (cur) => D.WEEKDAYS.map((w, i) => `<option value="${i + 1}" ${cur === i + 1 ? 'selected' : ''}>${w}</option>`).join('');
     const calOn = !!M.calendarStart(state);
     if (calOn) {
-      body += `<hr class="trenner"><h3 id="wochenplan">Trainings aus dem Kalender</h3><p class="leise klein" style="margin:4px 0 8px">Die App liest deinen Google-Kalender „Sport“. Trag Trainings dort ein, verschieb oder lösch sie dort. Bei Serien bitte „Diesen und alle folgenden Termine“ wählen, sonst ändern sich auch vergangene Wochen. Erkennt WHOOP ein passendes Training, setzt die App den Haken selbst. Steht „optional“ in der Beschreibung, zählt der Termin nur, wenn du ihn machst.</p>
+      body += `<hr class="trenner"><h3 id="wochenplan">Trainings aus dem Kalender</h3><p class="leise klein" style="margin:4px 0 8px">Die App liest deine Google-Kalender „Sport“ und „Runna“. Trag Trainings in „Sport“ ein, verschieb oder lösch sie dort. Läufe verschiebst du in der Runna-App. Bei Serien bitte „Diesen und alle folgenden Termine“ wählen, sonst ändern sich auch vergangene Wochen. Erkennt WHOOP ein passendes Training, setzt die App den Haken selbst. Steht „optional“ in der Beschreibung, zählt der Termin nur, wenn du ihn machst.</p>
         ${ctx.cal.error ? `<p class="hinweis-fehler klein" style="margin-bottom:8px">${esc(ctx.cal.error)}</p>` : ''}
         <div class="knopfreihe"><button type="button" class="knopf klein" data-a="cal-refresh">Neu laden</button><button type="button" class="knopf gefahr klein" data-a="cal-off">Kalender ausschalten</button></div>`;
-    } else body += `<hr class="trenner"><h3 id="wochenplan">Wochenplan</h3>${ctx.cal.bridge ? '<button type="button" class="knopf klein" style="margin-top:6px" data-a="cal-on">Aus dem Google-Kalender „Sport“ holen</button>' : ''}<p class="leise klein" style="margin:4px 0 6px">Trag ein, an welchen Wochentagen du was trainierst (z. B. Dienstag Handball, Donnerstag Laufen). Diese Trainings erscheinen dann am jeweiligen Tag unter „Heute“ zum Abhaken. Änderungen gelten ab heute, vergangene Wochen bleiben, wie sie waren.</p>
+    } else body += `<hr class="trenner"><h3 id="wochenplan">Wochenplan</h3>${ctx.cal.bridge ? '<button type="button" class="knopf klein" style="margin-top:6px" data-a="cal-on">Aus dem Google-Kalender holen</button>' : ''}<p class="leise klein" style="margin:4px 0 6px">Trag ein, an welchen Wochentagen du was trainierst (z. B. Dienstag Handball, Donnerstag Laufen). Diese Trainings erscheinen dann am jeweiligen Tag unter „Heute“ zum Abhaken. Änderungen gelten ab heute, vergangene Wochen bleiben, wie sie waren.</p>
       <ul class="schritt-liste">${plan.map((e) => `<li>
         <select class="eingabe" style="width:auto" data-plan-f="weekday" data-id="${e.id}" aria-label="Wochentag">${wdOpts(e.weekday)}</select>
         <input class="eingabe" style="flex:1;min-width:0" value="${esc(e.label)}" data-plan-f="label" data-id="${e.id}" aria-label="Training" maxlength="60">
@@ -918,7 +921,7 @@ export function sessionDialog(ctx, s) {
       <button type="button" class="knopf haupt" data-a="session-toggle-dlg">${s.done ? 'Doch nicht erledigt' : 'Erledigt'}</button>
       <button type="button" class="knopf gefahr" data-a="session-cancel">Für diesen Tag streichen</button>
     </div>
-    ${s.logId ? '<p class="leise klein" style="margin-top:12px">Gestrichen zählt nicht als geplant. Verschieben geht direkt im Google-Kalender „Sport“.</p>' : `<hr class="trenner">
+    ${s.logId ? `<p class="leise klein" style="margin-top:12px">Gestrichen zählt nicht als geplant. Verschieben geht direkt im Google-Kalender „Sport“${s.run ? ', bei Läufen von Runna in der Runna-App' : ''}.</p>` : `<hr class="trenner">
     <form class="formular" data-form="session-move">
       <label class="feld">Auf einen anderen Tag verschieben<input type="date" name="day" required min="${D.addDays(D.today(), -1) < D.yearStart() ? D.yearStart() : D.addDays(D.today(), -1)}" max="${D.yearEnd()}" value="${D.addDays(s.day, 1)}"></label>
       <button type="submit" class="knopf">Verschieben</button>

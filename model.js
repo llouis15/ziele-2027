@@ -258,9 +258,11 @@ export function calendarLogs(state) { // Tag → Einträge; für Auswertungen ü
   }
   return m;
 }
+const isRunLog = (l) => l.run === true || /\brun(?!d)|lauf|jog/i.test(l.label || '');
 function calendarSessions(state, day, withEvents, index) {
   const logs = index.get(day) || [];
-  const events = withEvents ? calendar[day] || [] : [];
+  // Geplantes zuerst. past: gelaufene Läufe, die Runna zusätzlich einträgt
+  const events = withEvents ? [...(calendar[day] || [])].sort((a, b) => !!a.past - !!b.past) : [];
   const free = logs.filter((l) => !events.some((e) => e.key === l.id));
   const out = [];
   for (const e of events) {
@@ -269,17 +271,23 @@ function calendarSessions(state, day, withEvents, index) {
       const i = free.findIndex((l) => l.label === e.label && l.status !== 'gestrichen');
       if (i >= 0) log = free.splice(i, 1)[0];
     }
+    if (!log && e.run && !e.past) { // der gelaufene Lauf wurde schon abgehakt, bevor der geplante auf diesen Tag kam
+      const ran = events.find((x) => x.past && logs.some((l) => l.id === x.key && l.status === 'erledigt') && !out.some((s) => s.logId === x.key));
+      if (ran) log = logs.find((l) => l.id === ran.key);
+    }
+    if (e.past && out.some((s) => s.logId === e.key)) continue;
     if (log && log.status === 'gestrichen') continue;
-    out.push({ key: e.key, logId: log ? log.id : e.key, label: e.label, done: !!log && log.status === 'erledigt', auto: !!log && log.auto === true, touched: !!log, day, from: e.from, to: e.to, optional: e.optional, ball: e.ball });
+    if (e.past && !log && (out.some((s) => s.run) || free.some((l) => l.status === 'erledigt' && isRunLog(l)))) continue; // steht schon als geplanter Lauf da
+    out.push({ key: e.key, logId: log ? log.id : e.key, label: e.label, done: !!log && log.status === 'erledigt', auto: !!log && log.auto === true, touched: !!log, day, from: e.from, to: e.to, optional: e.optional, ball: e.ball, run: e.run === true });
   }
   // Erledigtes bleibt stehen, auch wenn der Termin im Kalender fehlt oder noch nicht geladen ist
-  for (const l of free) if (l.status === 'erledigt') out.push({ key: l.id, logId: l.id, label: l.label || 'Training', done: true, auto: l.auto === true, touched: true, day });
+  for (const l of free) if (l.status === 'erledigt') out.push({ key: l.id, logId: l.id, label: l.label || 'Training', done: true, auto: l.auto === true, touched: true, day, run: isRunLog(l) });
   return out;
 }
 // Automatischer Haken mit Zeitstempel 0: eine eigene Antwort gewinnt immer, auch vom anderen Gerät
 export function markByWorkout(state, s) {
   if ((state.collections.trainingLog || {})[s.logId]) return false;
-  upsert(state, 'trainingLog', s.logId, { status: 'erledigt', label: s.label, auto: true }).updatedAt = 0;
+  upsert(state, 'trainingLog', s.logId, { status: 'erledigt', label: s.label, auto: true, ...(s.run ? { run: true } : {}) }).updatedAt = 0;
   return true;
 }
 // Gestrichene Kalender-Trainings eines Tages, deren Termin es noch gibt (zum Zurückholen)
@@ -311,7 +319,7 @@ export function sessionsForDay(state, day, index = calendarLogs(state)) {
 }
 
 export function toggleSession(state, s) {
-  if (s.logId) upsert(state, 'trainingLog', s.logId, { status: s.done ? 'offen' : 'erledigt', label: s.label, auto: false });
+  if (s.logId) upsert(state, 'trainingLog', s.logId, { status: s.done ? 'offen' : 'erledigt', label: s.label, auto: false, ...(s.run ? { run: true } : {}) });
   else if (s.extraId) upsert(state, 'trainingExtra', s.extraId, { done: !s.done });
   else upsert(state, 'trainingLog', `${s.planId}|${s.day}`, { status: s.done ? 'offen' : 'erledigt' });
 }
@@ -341,6 +349,15 @@ export function amountEntries(state, goalId) {
 // feste ID, damit derselbe Lauf auf zwei Geräten nur einmal zählt)
 export function addAmount(state, goalId, day, amount, run = '') {
   return upsert(state, 'amountLog', run ? `run|${run}` : newId(), { goalId, day, amount: Math.round(Number(amount) * 100) / 100, ...(run ? { run } : {}) });
+}
+// Automatisch eingetragen: Zeitstempel 0, damit jede eigene Änderung gewinnt, auch Löschen auf einem anderen Gerät
+export function addRun(state, goalId, w) { addAmount(state, goalId, w.day, w.km, w.id).updatedAt = 0; }
+export function runKnown(state, id) { return !!(state.collections.amountLog || {})[`run|${id}`]; } // auch gelöschte
+// Ausgeblendeter Lauf: als gelöscht merken, sonst trägt ihn ein anderes Gerät ein
+export function skipRun(state, id) {
+  if (runKnown(state, id)) return;
+  upsert(state, 'amountLog', `run|${id}`, {});
+  remove(state, 'amountLog', `run|${id}`);
 }
 // Ziel, in das gelaufene Kilometer gehören
 export function runGoal(state) {

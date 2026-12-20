@@ -117,13 +117,30 @@ async function refreshCalendar({ quiet = true } = {}) {
   }
   return loaded;
 }
+// Gelaufene Kilometer aus WHOOP eintragen. Nur direkt nach einem Sync: sonst zählte ein Lauf doppelt,
+// der inzwischen auf einem anderen Gerät eingetragen wurde, oder ein dort gelöschter käme zurück.
+function newRuns() {
+  const g = M.runGoal(state);
+  const { on, data } = whoopCtx();
+  if (!g || !on || !data) return [];
+  return W.autoRuns(data, M.amountEntries(state, g.id), V.runRange(D.today(), loadJSON('whoopWeg', [])), (id) => M.runKnown(state, id));
+}
+function applyRuns() {
+  const runs = newRuns();
+  if (!runs.length) return;
+  for (const w of runs) M.addRun(state, M.runGoal(state).id, w);
+  persist();
+  scheduleSync();
+  toast(runs.length === 1 ? `Lauf übernommen: ${S.fmtAmount(runs[0].km)} km` : `${runs.length} Läufe übernommen`);
+}
+
 // Kalender beim ersten erfolgreichen Laden einschalten und Trainings über WHOOP abhaken. Erst nach einem Sync (wie beim Zeitkonto).
 function applyTrainings() {
   if (!syncedOnce || !notionEnabled()) return;
   let changed = 0;
   if (M.settings(state).calOn === undefined && C.cached().events.length && M.goals(state).some((g) => g.kind === 'training')) {
     M.setSettings(state, { calOn: true, calSince: D.today() });
-    toast('Deine Trainings kommen jetzt aus dem Kalender „Sport“');
+    toast('Deine Trainings kommen jetzt aus dem Google-Kalender');
     changed++;
   }
   const data = whoopOn() && W.cached().data;
@@ -195,6 +212,7 @@ async function refreshWhoop({ quiet = true } = {}) {
   } finally {
     whoopLoading = false;
     applyTrainings();
+    if (!testMode && newRuns().length) runSync(); // trägt sie danach ein
     safeRender();
     if (!had && W.cached().data) pop('.whoop-karte', 'neu');
     renderSettingsSafely();
@@ -519,6 +537,7 @@ async function runSync({ allowRedirect = false } = {}) {
     applyNotionDays();
     syncedOnce = true;
     applyZeitkonto();
+    applyRuns();
     applyTrainings();
     if (notionEnabled() && C.due()) refreshCalendar();
     if (notionEnabled() && (briefWanted() || Date.now() - N.cached().at > 5 * 60_000)) refreshNotion();
@@ -707,7 +726,10 @@ const actions = {
     commit(() => M.addAmount(state, g.id, w.day, w.km, w.id));
     toast(`${S.fmtAmount(w.km)} km eingetragen`);
   },
-  'run-hide': (el) => { saveJSON('whoopWeg', [...loadJSON('whoopWeg', []), el.dataset.id].slice(-50)); render(); },
+  'run-hide': (el) => {
+    saveJSON('whoopWeg', [...loadJSON('whoopWeg', []), el.dataset.id].slice(-50));
+    commit(() => M.skipRun(state, el.dataset.id));
+  },
   'notion-refresh': () => refreshNotion({ quiet: false }),
   'toggle-badday': () => { saveJSON(badDayKey(), !isBadDay()); render(); },
   'design': (el) => {

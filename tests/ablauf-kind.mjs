@@ -26,7 +26,7 @@ const remote = { schema: 3, collections: { areas: { a: { id: 'a', name: 'X', upd
 const old = () => set('notion', { tasks: [], doneDays: {}, brief: brief(1, 'GESTERN'), at: Date.now() - 864e5 });
 if (has('kalender')) {
   Object.assign(remote.collections.settings.main, { probelauf: true, probeSince: '2026-12-01', whoopOn: true, ...(has('neu') ? {} : { calOn: true, calSince: '2026-12-01' }) });
-  remote.collections.goals = { g: { id: 'g', areaId: 'a', title: 'Training', kind: 'training', status: 'aktiv', quarters: [], updatedAt: 1, deleted: false } };
+  remote.collections.goals = { g: { id: 'g', areaId: 'a', title: 'Training', kind: 'training', status: 'aktiv', quarters: [], updatedAt: 1, deleted: false }, ...(has('lauf') ? { l: { id: 'l', areaId: 'a', title: 'Laufen', kind: 'menge', unit: 'km', target: 100, status: 'aktiv', quarters: [], updatedAt: 1, deleted: false } } : {}) };
 }
 const noon = new Date(Date.now() - 3 * 36e5); noon.setHours(12, 0, 0, 0);
 const termin = (n, t, h) => ({ i: String(n).padStart(16, '0'), t, s: noon.getTime(), e: noon.getTime() + h * 36e5, o: false, h: false });
@@ -45,7 +45,7 @@ g('fetch', async (u, o = {}) => {
   if (u.startsWith(url)) {
     const a = JSON.parse(o.body).action; calls.push(a);
     if (a === 'training') { if (has('altesskript')) return j({ ok: false, error: 'Unbekannte Aktion' }); await sleep(150); return j({ ok: true, events: [termin(2, 'Handball', 2)] }); }
-    if (a === 'whoop') return j({ ok: true, v: 2, connected: true, recoveries: [], sleeps: [], cycles: [], cycle: null, workouts: [{ id: 'w', start: noon.toISOString(), end: new Date(noon.getTime() + 2 * 36e5).toISOString(), sport: 'handball', state: 'SCORED', strain: 10 }] });
+    if (a === 'whoop') return j({ ok: true, v: 2, connected: true, recoveries: [], sleeps: [], cycles: [], cycle: null, workouts: [{ id: 'w', start: noon.toISOString(), end: new Date(noon.getTime() + 2 * 36e5).toISOString(), sport: 'handball', state: 'SCORED', strain: 10 }, ...(has('lauf') ? [{ id: 'lauf1', start: new Date(noon.getTime() - 3 * 36e5).toISOString(), end: new Date(noon.getTime() - 2 * 36e5).toISOString(), sport: 'running', state: 'SCORED', meter: 8000 }] : [])] });
     if (has('notionfehler') && today) return j({ ok: false, error: 'Störung' });
     return j(a === 'list' ? { ok: true, tasks: [], doneDays: {}, brief: today ? brief(0, 'HEUTE') : brief(1, 'GESTERN') } : { ok: true });
   }
@@ -67,7 +67,7 @@ const out = [];
 if (has('kalender')) {
   await sleep(5200); // auch spätere Läufe abwarten: es darf sich nichts aufschaukeln
   const c = JSON.parse(store.get('ziele2027:state')).collections;
-  out.push({ haken: Object.values(c.trainingLog || {}).map((l) => l.label), an: c.settings.main.calOn === true, laden: calls.filter((x) => x === 'training').length, schreiben: uploads });
+  out.push({ km: Object.values(c.amountLog || {}).map((l) => l.amount), haken: Object.values(c.trainingLog || {}).map((l) => l.label), an: c.settings.main.calOn === true, laden: calls.filter((x) => x === 'training').length, schreiben: uploads });
 } else if (has('kalt')) { await sleep(700); out.push(look()); } else {
   if (has('briefoffen')) click('brief');
   if (has('einstellungen')) click('settings');

@@ -1,4 +1,4 @@
-// Trainings aus dem Google-Kalender „Sport“ (über das eigene Google-Skript, nur lesend) und der Abgleich mit WHOOP.
+// Trainings aus den Google-Kalendern „Sport“ und „Runna“ (über das eigene Google-Skript, nur lesend) und der Abgleich mit WHOOP.
 // Die Termine liegen nur als Zwischenspeicher auf dem Gerät. Synchronisiert wird nur, was abgehakt oder gestrichen ist.
 
 import { call } from './notion.js';
@@ -14,14 +14,21 @@ export function due() { const c = cached(); return Date.now() - c.triedAt > (c.e
 export function fresh() { return Date.now() - cached().at <= FRESH_MS; }
 
 const HANDBALL = /handball|\u{1F93E}/iu;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+// „🏃 5 km Dauerlauf - 5 km“ → „5 km Dauerlauf“, „🏃 Intervalle - 4,5 km“ → „Intervalle · 4,5 km“
+function labelOf(title) {
+  const t = title.replace(/\s+/g, ' ').replace(/^\s*\u{1F3C3}\S*\s*/u, '').trim();
+  return t.replace(/ - ([\d.,]+ km)$/, (_, km, at) => (t.slice(0, at).includes(km) ? '' : ` · ${km}`)).slice(0, 60) || 'Training';
+}
+// Aus dem Skript: i Kennung, t Titel, s/e Beginn und Ende, o optional, h Handball, d Tag (nur ganztägige), p schon gelaufen (nur Runna)
 export function clean(list) {
   return (Array.isArray(list) ? list : []).slice(0, 1500)
-    .filter((e) => e && /^[0-9a-f]{16}$/.test(e.i) && typeof e.t === 'string' && Number.isFinite(e.s) && Number.isFinite(e.e) && e.e > e.s)
+    .filter((e) => e && /^[0-9a-f]{16}$/.test(e.i) && typeof e.t === 'string' && Number.isFinite(e.s) && Number.isFinite(e.e) && e.e > e.s && !(e.p === true && e.e - e.s < 10 * 60_000))
+    .sort((a, b) => a.s - b.s)
     .map((e) => ({
-      id: e.i, label: e.t.replace(/\s+/g, ' ').trim().slice(0, 60) || 'Training', from: e.s, to: e.e,
-      optional: e.o === true, ball: HANDBALL.test(e.t) || (e.h === true && !kindOf(e.t)), day: dayKey(new Date(e.s - DAY_START_HOUR * 3600_000)),
-    }))
-    .sort((a, b) => a.from - b.from);
+      id: e.i, label: labelOf(e.t), from: DAY.test(e.d) ? null : e.s, to: DAY.test(e.d) ? null : e.e,
+      optional: e.o === true || e.p === true, past: e.p === true, run: kindOf(e.t) === 'lauf' && !HANDBALL.test(e.t), ball: HANDBALL.test(e.t) || (e.h === true && !kindOf(e.t)), day: DAY.test(e.d) ? e.d : dayKey(new Date(e.s - DAY_START_HOUR * 3600_000)),
+    }));
 }
 
 // Tag → Termine. Die Kennung bleibt gleich, wenn sich nur Uhrzeit oder Titel ändern.
@@ -38,7 +45,7 @@ export function byDay(events) {
 export async function refresh(url, token) {
   const mine = gen;
   try {
-    const d = await call(url, { action: 'training', token });
+    const d = await call(url, { action: 'training', v: 2, token });
     if (mine !== gen) return;
     saveJSON('training', { events: clean(d.events), at: Date.now(), triedAt: Date.now(), error: '' });
   } catch (e) {
@@ -50,11 +57,11 @@ export async function refresh(url, token) {
 }
 
 // ---------- Abgleich mit WHOOP ----------
-const KINDS = [['lauf', /\brun|running|jog|lauf/i], ['ball', HANDBALL], ['kraft', /gym|kraft|strength|weight ?lift|power ?lift|functional|push|pull|beine|oberk|unterk/i], ['rad', /cycling|\bbik|\brad/i], ['schwimmen', /swim|schwimm/i], ['yoga', /yoga/i]];
+const KINDS = [['lauf', /\brun(?!d)|running|jog|lauf|\u{1F3C3}/iu], ['ball', HANDBALL], ['kraft', /gym|kraft|strength|weight ?lift|power ?lift|functional|push|pull|beine|oberk|unterk/i], ['rad', /cycling|\bbik|\brad/i], ['schwimmen', /swim|schwimm/i], ['yoga', /yoga/i]];
 export function kindOf(text) { const hit = KINDS.find(([, re]) => re.test(text.replace(/[_-]+/g, ' '))); return hit ? hit[0] : ''; }
 const GENTLE = /walk|sauna|meditat|stretch|ice|commut/i; // zählt nie allein über die Uhrzeit
 
-const sessionKind = (s) => (s.ball ? 'ball' : kindOf(s.label));
+const sessionKind = (s) => (s.run ? 'lauf' : s.ball ? 'ball' : kindOf(s.label));
 const overlap = (s, w) => (s.from ? Math.max(0, Math.min(s.to, w.to) - Math.max(s.from, w.from)) / (s.to - s.from) : 0);
 const longEnough = (s, w) => w.min >= 20 || (!!s.from && w.min * 60_000 >= (s.to - s.from) / 2);
 
